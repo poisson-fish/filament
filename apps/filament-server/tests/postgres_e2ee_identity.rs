@@ -3,9 +3,11 @@ use std::{env, time::Duration};
 use axum::{body::Body, http::Request, http::StatusCode, response::Response};
 use filament_core::{ConversationId, DeviceId, GroupId, Permission, UserId};
 use filament_e2ee::{
-    create_pairing_transfer, create_root_identity_rotation_proof, decrypt_attachment,
-    encrypt_attachment, generate_key_package_batch, generate_last_resort_key_package,
-    process_message_mailbox, verify_root_identity_rotation_proof, EncryptedAttachment,
+    confirm_commit_acknowledgment, create_pairing_transfer, create_root_identity_rotation_proof,
+    decrypt_attachment, encrypt_attachment, generate_key_package_batch,
+    generate_last_resort_key_package, load_mls_client_state, persist_mls_client_state,
+    process_message_mailbox, verify_root_identity_rotation_proof, ConversationError,
+    DeliveryServiceIdentity, DurableMlsClient, EncryptedAttachment, InMemoryKeyStore,
     MlsConversation, MlsDevice, PairingReceiver, PairingTransfer, PinnedUserIdentity,
     RootIdentityKey, RootIdentityRotationProof, ScannedPairingOffer, DEFAULT_PAIRING_TTL_SECS,
 };
@@ -14,17 +16,17 @@ use filament_protocol::{
     AckE2eeCommitsResponse, AckE2eeMessagesRequest, AckE2eeMessagesResponse,
     AckE2eeProposalsRequest, AckE2eeProposalsResponse, ClaimKeyPackageRequest,
     ClaimKeyPackageResponse, CreateMlsConversationRequest, CreateMlsEncryptedChannelRequest,
-    CreateMlsGroupConversationRequest, DeviceListResponse, E2eeCommitMailboxResponse,
-    E2eeMailboxResponse, E2eeProposalMailboxResponse, E2eeRetentionSeconds, GroupInfoResponse,
-    KeyPackageEntry, MlsConversationProvisionResponse, MlsEncryptedChannelKind,
-    MlsEncryptedChannelPermissionOverride, MlsEncryptedChannelPermissionTargetKind,
-    MlsEncryptedChannelProvisionResponse, MlsEncryptedChannelType, MlsGroupInvite, MlsLeafRouting,
-    MlsMembershipChange, PostCommitRequest, PostCommitResponse, PostMessageRequest,
-    PostMessageResponse, PostProposalRequest, PostProposalResponse,
-    PublishDeviceCertificateRequest, PutE2eeAttachmentResponse, RemoveDeviceResponse,
-    RootIdentityDirectoryResponse, RotateRootIdentityRequest, RotateRootIdentityResponse,
-    UpgradeMlsConversationRequest, UploadKeyPackagesRequest, UploadKeyPackagesResponse,
-    ROOT_IDENTITY_ROTATION_PROTOCOL_VERSION,
+    CreateMlsGroupConversationRequest, DeliveryServiceIdentityResponse, DeviceListResponse,
+    E2eeCommitMailboxResponse, E2eeMailboxResponse, E2eeProposalMailboxResponse,
+    E2eeRetentionSeconds, GroupInfoResponse, KeyPackageEntry, MlsConversationProvisionResponse,
+    MlsEncryptedChannelKind, MlsEncryptedChannelPermissionOverride,
+    MlsEncryptedChannelPermissionTargetKind, MlsEncryptedChannelProvisionResponse,
+    MlsEncryptedChannelType, MlsGroupInvite, MlsLeafRouting, MlsMembershipChange,
+    PostCommitRequest, PostCommitResponse, PostMessageRequest, PostMessageResponse,
+    PostProposalRequest, PostProposalResponse, PublishDeviceCertificateRequest,
+    PutE2eeAttachmentResponse, RemoveDeviceResponse, RootIdentityDirectoryResponse,
+    RotateRootIdentityRequest, RotateRootIdentityResponse, UpgradeMlsConversationRequest,
+    UploadKeyPackagesRequest, UploadKeyPackagesResponse, ROOT_IDENTITY_ROTATION_PROTOCOL_VERSION,
 };
 use filament_server::{build_router_with_db_bootstrap, AppConfig};
 use futures_util::StreamExt;
@@ -2875,6 +2877,20 @@ async fn send_json<T: serde::Serialize>(
         .expect("request should execute")
 }
 
+async fn get_authenticated(app: &axum::Router, uri: &str, token: &str, ip: &str) -> Response {
+    let request = Request::builder()
+        .method("GET")
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"))
+        .header("x-forwarded-for", ip)
+        .body(Body::empty())
+        .expect("authenticated GET request should build");
+    app.clone()
+        .oneshot(request)
+        .await
+        .expect("authenticated GET request should execute")
+}
+
 async fn register_and_login(app: &axum::Router, ip: &str) -> (AuthResponse, UserId) {
     let suffix = Ulid::new().to_string().to_lowercase();
     let username = format!("e2ee_{}", &suffix[..20]);
@@ -2950,6 +2966,345 @@ async fn publish_device(
         payload,
     )
     .await
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn postgres_encrypted_channel_role_loss_cryptographically_evicts_device() {
+    let Some(database_url) = postgres_url() else {
+        eprintln!("skipping postgres-backed E2EE test: FILAMENT_TEST_DATABASE_URL is unset");
+        return;
+    };
+    let app = test_app(database_url).await;
+    let (alice_auth, alice_user_id) = register_and_login(&app, "203.0.113.191").await;
+    let (bob_auth, bob_user_id) = register_and_login(&app, "203.0.113.192").await;
+    let (charlie_auth, charlie_user_id) = register_and_login(&app, "203.0.113.193").await;
+
+    let alice_root = RootIdentityKey::generate();
+    let bob_root = RootIdentityKey::generate();
+    let charlie_root = RootIdentityKey::generate();
+    let alice_device = MlsDevice::generate(alice_user_id, DeviceId::new(), &alice_root)
+        .expect("Alice device should generate");
+    let bob_device = MlsDevice::generate(bob_user_id, DeviceId::new(), &bob_root)
+        .expect("Bob device should generate");
+    let charlie_device = MlsDevice::generate(charlie_user_id, DeviceId::new(), &charlie_root)
+        .expect("Charlie device should generate");
+    for (auth, ip, device) in [
+        (&alice_auth, "203.0.113.191", &alice_device),
+        (&bob_auth, "203.0.113.192", &bob_device),
+        (&charlie_auth, "203.0.113.193", &charlie_device),
+    ] {
+        let published =
+            publish_device(&app, auth, ip, device.device_id(), &publish_payload(device)).await;
+        assert_eq!(published.status(), StatusCode::OK);
+    }
+
+    let delivery_identity = get_authenticated(
+        &app,
+        "/e2ee/delivery-service/identity",
+        &alice_auth.access_token,
+        "203.0.113.191",
+    )
+    .await;
+    assert_eq!(delivery_identity.status(), StatusCode::OK);
+    let delivery_identity: DeliveryServiceIdentityResponse = parse_json(delivery_identity).await;
+    let delivery_signature_key: [u8; 32] = delivery_identity
+        .signature_key
+        .try_into()
+        .expect("Delivery Service key should have the exact Ed25519 length");
+    let delivery_identity = DeliveryServiceIdentity::try_new(delivery_signature_key)
+        .expect("Delivery Service key should be a valid Ed25519 identity");
+
+    let alice_pin = PinnedUserIdentity::new(alice_user_id, alice_root.public_key_bytes());
+    let bob_pin = PinnedUserIdentity::new(bob_user_id, bob_root.public_key_bytes());
+    let charlie_pin = PinnedUserIdentity::new(charlie_user_id, charlie_root.public_key_bytes());
+    let bob_keypackage = generate_key_package_batch(&bob_device, 1)
+        .expect("Bob KeyPackage should generate")
+        .remove(0)
+        .blob;
+    let charlie_keypackage = generate_key_package_batch(&charlie_device, 1)
+        .expect("Charlie KeyPackage should generate")
+        .remove(0)
+        .blob;
+    let group_id = GroupId::new();
+    let conversation_id = ConversationId::new();
+    let (mut alice_group, initial_commit) = MlsConversation::create_group_with_delivery_service(
+        group_id,
+        &alice_device,
+        &[(bob_pin, bob_keypackage), (charlie_pin, charlie_keypackage)],
+        delivery_identity,
+    )
+    .expect("Alice should create a Delivery Service-pinned group");
+    let welcome = initial_commit
+        .welcome_blob
+        .clone()
+        .expect("initial group commit should include a shared Welcome");
+
+    let workspace = send_json(
+        &app,
+        "POST",
+        "/guilds",
+        Some(&alice_auth.access_token),
+        "203.0.113.191",
+        &json!({"name": "Cryptographic Role Loss"}),
+    )
+    .await;
+    assert_eq!(workspace.status(), StatusCode::OK);
+    let workspace: serde_json::Value = parse_json(workspace).await;
+    let workspace_id = workspace["guild_id"]
+        .as_str()
+        .expect("workspace should include a canonical ID");
+    for member_id in [bob_user_id, charlie_user_id] {
+        let membership = send_json(
+            &app,
+            "POST",
+            &format!("/guilds/{workspace_id}/members/{member_id}"),
+            Some(&alice_auth.access_token),
+            "203.0.113.191",
+            &json!({}),
+        )
+        .await;
+        assert_eq!(membership.status(), StatusCode::OK);
+    }
+    let policy = send_json(
+        &app,
+        "PATCH",
+        &format!("/guilds/{workspace_id}"),
+        Some(&alice_auth.access_token),
+        "203.0.113.191",
+        &json!({"encrypted_channel_policy": "unrestricted"}),
+    )
+    .await;
+    assert_eq!(policy.status(), StatusCode::OK);
+
+    let channel_id = Ulid::new().to_string();
+    let provision = send_json(
+        &app,
+        "POST",
+        &format!("/guilds/{workspace_id}/e2ee/channels"),
+        Some(&alice_auth.access_token),
+        "203.0.113.191",
+        &CreateMlsEncryptedChannelRequest {
+            channel_id: channel_id.clone(),
+            channel_name: String::from("role-loss"),
+            conversation_id: conversation_id.to_string(),
+            group_id: group_id.to_string(),
+            suite_id: initial_commit.suite.as_u16(),
+            committer_device_id: alice_device.device_id().to_string(),
+            invitees: vec![
+                MlsGroupInvite {
+                    user_id: bob_user_id.to_string(),
+                    welcome_device_id: bob_device.device_id().to_string(),
+                    leaf_index: 1,
+                },
+                MlsGroupInvite {
+                    user_id: charlie_user_id.to_string(),
+                    welcome_device_id: charlie_device.device_id().to_string(),
+                    leaf_index: 2,
+                },
+            ],
+            permission_overrides: Vec::new(),
+            commit_blob: initial_commit.commit_blob.clone(),
+            welcome_blob: welcome.clone(),
+            group_info_blob: initial_commit
+                .group_info_blob
+                .clone()
+                .expect("initial group commit should include GroupInfo"),
+        },
+    )
+    .await;
+    assert_eq!(provision.status(), StatusCode::OK);
+    alice_group
+        .accept_pending_commit(&alice_device)
+        .expect("Alice should merge the accepted channel bootstrap");
+    let _bob_group = MlsConversation::join_group_from_welcome_with_delivery_service(
+        group_id,
+        &bob_device,
+        &[alice_pin, charlie_pin],
+        &welcome,
+        delivery_identity,
+    )
+    .expect("Bob should authenticate and join the encrypted channel");
+    let charlie_group = MlsConversation::join_group_from_welcome_with_delivery_service(
+        group_id,
+        &charlie_device,
+        &[alice_pin, bob_pin],
+        &welcome,
+        delivery_identity,
+    )
+    .expect("Charlie should authenticate and join the encrypted channel");
+    let alice_store = InMemoryKeyStore::new();
+    let charlie_store = InMemoryKeyStore::new();
+    persist_mls_client_state(&alice_store, &alice_device, &[&alice_group])
+        .expect("Alice MLS state should persist");
+    persist_mls_client_state(&charlie_store, &charlie_device, &[&charlie_group])
+        .expect("Charlie MLS state should persist");
+
+    let role_loss = send_json(
+        &app,
+        "POST",
+        &format!(
+            "/guilds/{workspace_id}/channels/{channel_id}/permission-overrides/member/{charlie_user_id}"
+        ),
+        Some(&alice_auth.access_token),
+        "203.0.113.191",
+        &json!({"allow": [], "deny": ["create_message"]}),
+    )
+    .await;
+    assert_eq!(role_loss.status(), StatusCode::OK);
+
+    let alice_proposals = get_authenticated(
+        &app,
+        &format!(
+            "/e2ee/groups/{group_id}/proposals?device_id={}",
+            alice_device.device_id()
+        ),
+        &alice_auth.access_token,
+        "203.0.113.191",
+    )
+    .await;
+    assert_eq!(alice_proposals.status(), StatusCode::OK);
+    let alice_proposals: E2eeProposalMailboxResponse = parse_json(alice_proposals).await;
+    assert_eq!(alice_proposals.proposals.len(), 1);
+    let proposal = &alice_proposals.proposals[0];
+    let deadline = proposal
+        .reconciliation_deadline_unix
+        .expect("policy Remove should carry a bounded reconciliation deadline");
+    assert!(deadline >= proposal.created_at_unix);
+    assert!(deadline <= proposal.created_at_unix + 3_600);
+
+    let mut charlie_runtime =
+        DurableMlsClient::load(&charlie_store).expect("Charlie runtime should restore");
+    let target_proposal = charlie_runtime
+        .process_proposal_mailbox(&charlie_store, group_id, alice_proposals.clone())
+        .expect("Charlie should authenticate the server-signed Remove");
+    assert!(target_proposal.awaiting_peer_commit);
+    assert!(target_proposal.outbound_commit.is_none());
+
+    let mut alice_runtime =
+        DurableMlsClient::load(&alice_store).expect("Alice runtime should restore");
+    let outbound = alice_runtime
+        .process_proposal_mailbox(&alice_store, group_id, alice_proposals)
+        .expect("Alice should authenticate and commit the server-signed Remove")
+        .outbound_commit
+        .expect("non-target member should stage the acceptance-gated Remove");
+    let accepted = send_json(
+        &app,
+        "POST",
+        &format!("/e2ee/groups/{group_id}/commits"),
+        Some(&alice_auth.access_token),
+        "203.0.113.191",
+        &outbound,
+    )
+    .await;
+    assert_eq!(accepted.status(), StatusCode::OK);
+    let accepted: PostCommitResponse = parse_json(accepted).await;
+    assert_eq!(accepted.epoch, 2);
+    alice_runtime
+        .confirm_outbound_commit(&alice_store, group_id, &outbound, &accepted)
+        .expect("Alice should merge only the exact server-accepted Remove");
+
+    let charlie_commits = get_authenticated(
+        &app,
+        &format!(
+            "/e2ee/groups/{group_id}/commits?device_id={}&after_epoch=1",
+            charlie_device.device_id()
+        ),
+        &charlie_auth.access_token,
+        "203.0.113.193",
+    )
+    .await;
+    assert_eq!(charlie_commits.status(), StatusCode::OK);
+    let charlie_commits: E2eeCommitMailboxResponse = parse_json(charlie_commits).await;
+    assert_eq!(charlie_commits.commits.len(), 1);
+    assert_eq!(charlie_commits.commits[0].epoch, 2);
+    let target_commit = charlie_runtime
+        .process_group_commit_mailbox(
+            &charlie_store,
+            group_id,
+            &[alice_pin, bob_pin],
+            charlie_commits,
+        )
+        .expect("Charlie should authenticate the peer-authored eviction");
+    assert_eq!(target_commit.processed_epochs, vec![2]);
+    assert!(target_commit.rejected_commit.is_none());
+    let target_commit_ack = target_commit
+        .acknowledgment
+        .expect("durably authenticated target commit should be acknowledged");
+    let target_commit_ack_response = send_json(
+        &app,
+        "POST",
+        &format!("/e2ee/groups/{group_id}/commits/ack"),
+        Some(&charlie_auth.access_token),
+        "203.0.113.193",
+        &target_commit_ack,
+    )
+    .await;
+    assert_eq!(target_commit_ack_response.status(), StatusCode::OK);
+    confirm_commit_acknowledgment(&charlie_store, group_id, &target_commit_ack)
+        .expect("successful target acknowledgment should clear the native outbox");
+
+    let mut alice_state =
+        load_mls_client_state(&alice_store).expect("accepted Alice state should restore");
+    let encrypted = alice_state.conversations[0]
+        .encrypt_application_message(&alice_state.device, b"after role-loss eviction")
+        .expect("remaining member should encrypt in the post-removal epoch");
+    assert_eq!(encrypted.epoch, 2);
+    let posted = send_json(
+        &app,
+        "POST",
+        &format!("/e2ee/groups/{group_id}/messages"),
+        Some(&alice_auth.access_token),
+        "203.0.113.191",
+        &PostMessageRequest {
+            epoch: encrypted.epoch,
+            suite_id: encrypted.suite.as_u16(),
+            sender_device_id: encrypted.sender_device_id.to_string(),
+            retention_secs: None,
+            message_blob: encrypted.message_blob.clone(),
+        },
+    )
+    .await;
+    assert_eq!(posted.status(), StatusCode::OK);
+
+    let bob_mailbox = get_authenticated(
+        &app,
+        &format!(
+            "/e2ee/groups/{group_id}/mailbox?device_id={}",
+            bob_device.device_id()
+        ),
+        &bob_auth.access_token,
+        "203.0.113.192",
+    )
+    .await;
+    assert_eq!(bob_mailbox.status(), StatusCode::OK);
+    let bob_mailbox: E2eeMailboxResponse = parse_json(bob_mailbox).await;
+    assert_eq!(bob_mailbox.messages.len(), 1);
+    assert_eq!(bob_mailbox.messages[0].epoch, 2);
+    assert_eq!(bob_mailbox.messages[0].message_blob, encrypted.message_blob);
+
+    let charlie_mailbox = get_authenticated(
+        &app,
+        &format!(
+            "/e2ee/groups/{group_id}/mailbox?device_id={}",
+            charlie_device.device_id()
+        ),
+        &charlie_auth.access_token,
+        "203.0.113.193",
+    )
+    .await;
+    assert_eq!(
+        charlie_mailbox.status(),
+        StatusCode::NOT_FOUND,
+        "evicted leaf must lose all post-removal message-mailbox access"
+    );
+    let mut charlie_state =
+        load_mls_client_state(&charlie_store).expect("evicted state should restore");
+    assert_eq!(
+        charlie_state.conversations[0]
+            .decrypt_application_message(&charlie_state.device, &encrypted),
+        Err(ConversationError::NotActive)
+    );
 }
 
 fn claim_request(

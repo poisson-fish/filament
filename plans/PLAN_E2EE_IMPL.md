@@ -7,7 +7,7 @@
 
 ---
 
-## Implementation Status — 2026-07-29
+## Implementation Status — 2026-07-30
 
 The repository is currently implementing **Phase 6 guild encrypted channels**.
 Simulator/device-only Phase 5.5 evidence is deferred per maintainer direction.
@@ -525,7 +525,13 @@ completion fail closed. Target identities and proposal details remain
 native-only, and no IPC command was added. A removal target's later native
 passes skip duplicate proposal reads but continue draining the commit mailbox,
 so the authenticated peer eviction cannot deadlock behind the pending-policy
-guard.
+guard. The Delivery Service now snapshots each exact removed device alongside
+the post-commit audience and permits that active owned device to read and
+acknowledge only its unexpired eviction commit after membership deletion. A
+real PostgreSQL/OpenMLS regression provisions an encrypted channel, triggers
+role loss, processes the server-signed Remove through the durable native
+coordinator, and proves that the evicted device loses message-mailbox access
+and cannot decrypt the next epoch while a remaining leaf receives it.
 Large-group performance work remains unavailable.
 
 ---
@@ -1576,6 +1582,14 @@ half-provisioned encrypted channel:
   deadline, and closed state; target identities, proposal details, and all key
   material remain native-only. Removal targets skip duplicate proposal reads
   while pending but continue draining authenticated commits until eviction.
+- Remove commit fanout includes the exact pre-removal target devices in
+  addition to the bounded post-commit audience. After server membership
+  deletion, an active owned target may read and acknowledge only its
+  snapshotted unexpired eviction commit; message access and later commit
+  delivery remain denied. A PostgreSQL/OpenMLS integration regression covers
+  real encrypted-channel provisioning, role-loss proposal authentication,
+  durable member commit, target acknowledgment, next-epoch routing exclusion,
+  and local post-eviction decryption denial.
 
 This increment intentionally does not claim the 5,000-leaf target or
 large-group readiness.
@@ -1625,7 +1639,7 @@ large-group readiness.
 
 ### Exit Criteria
 
-- [ ] Role-loss eviction tests pass within the reconciliation window
+- [x] Role-loss eviction tests pass within the reconciliation window
 - [ ] Performance budget met at target channel size (1k–5k leaves)
 - [ ] Encrypted channels fail closed on unsupported clients
 - [ ] Moderation model verified (member-moderator reads, non-member doesn't, server Remove works, server Add rejected)

@@ -818,6 +818,10 @@ Returns opaque commits pending for one owned active device.
 - Active participant devices are snapshotted in the commit transaction; the
   committer is immediately marked delivered. A Welcome is returned only to
   its exact target device and is omitted from every other device's response.
+- A removed device is also snapshotted for the exact commit that evicts it.
+  After membership deletion, that active owned device may read only its
+  unexpired snapshotted eviction commit; it gains no message-mailbox access or
+  delivery of later commits.
 - Commit fanout accepts 2–100 capable conversation members and no more than
   200 active device leaves. Every member must have at least one active device;
   otherwise the transaction fails closed with `e2ee_capability_required`.
@@ -833,6 +837,8 @@ Acknowledges successfully processed commits for one owned active device.
 - Response: `{ "acknowledged_count": 2, "deleted_count": 2 }`
 - Batches contain 1–100 unique positive epochs. Entries outside the device's
   snapshotted group mailbox are ignored without exposing other groups.
+- A removed device may acknowledge only an unexpired commit delivery already
+  snapshotted to that exact owned device.
 - Clients send this request only after the corresponding joined/advanced MLS
   state is durably persisted. Already-durable replay epochs may be
   acknowledged without consuming the commit again.

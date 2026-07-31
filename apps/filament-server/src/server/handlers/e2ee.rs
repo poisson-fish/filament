@@ -546,6 +546,65 @@ async fn lock_group_for_member(
     })
 }
 
+async fn lock_group_for_member_or_commit_recipient(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    group_id: GroupId,
+    user_id: UserId,
+    device_id: DeviceId,
+    now: i64,
+) -> Result<GroupAccess, AuthFailure> {
+    // The caller first proves that `device_id` is active and owned by
+    // `user_id`. A former member therefore gains access only through an exact,
+    // unexpired delivery row already snapshotted to that device.
+    let row = sqlx::query(
+        "SELECT g.conversation_id, g.current_epoch, g.suite_id, g.group_info_blob
+         FROM e2ee_groups g
+         JOIN e2ee_conversations c ON c.conversation_id = g.conversation_id
+         WHERE g.group_id = $1
+           AND c.conversation_crypto = 'mls_v1'
+           AND (
+               EXISTS (
+                   SELECT 1
+                   FROM e2ee_conversation_members m
+                   WHERE m.conversation_id = c.conversation_id
+                     AND m.user_id = $2
+               )
+               OR EXISTS (
+                   SELECT 1
+                   FROM e2ee_commit_deliveries d
+                   JOIN e2ee_commits k
+                     ON k.group_id = d.group_id AND k.epoch = d.epoch
+                   WHERE d.group_id = g.group_id
+                     AND d.device_id = $3
+                     AND k.expires_at_unix > $4
+               )
+           )
+         FOR UPDATE OF g",
+    )
+    .bind(group_id.to_string())
+    .bind(user_id.to_string())
+    .bind(device_id.to_string())
+    .bind(now)
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(|_| AuthFailure::Internal)?
+    .ok_or(AuthFailure::NotFound)?;
+    let current_epoch: i64 = row
+        .try_get("current_epoch")
+        .map_err(|_| AuthFailure::Internal)?;
+    let suite_id: i32 = row.try_get("suite_id").map_err(|_| AuthFailure::Internal)?;
+    Ok(GroupAccess {
+        conversation_id: row
+            .try_get("conversation_id")
+            .map_err(|_| AuthFailure::Internal)?,
+        current_epoch: u64::try_from(current_epoch).map_err(|_| AuthFailure::Internal)?,
+        suite_id: u16::try_from(suite_id).map_err(|_| AuthFailure::Internal)?,
+        group_info_blob: row
+            .try_get("group_info_blob")
+            .map_err(|_| AuthFailure::Internal)?,
+    })
+}
+
 fn commit_request_sha256(payload: &PostCommitRequest) -> Result<[u8; 32], AuthFailure> {
     let encoded = serde_json::to_vec(payload).map_err(|_| AuthFailure::InvalidRequest)?;
     Ok(Sha256::digest(encoded).into())
@@ -1735,6 +1794,7 @@ async fn snapshot_commit_deliveries(
     group_id: GroupId,
     epoch: u64,
     committer_device_id: DeviceId,
+    removed_recipient_device_ids: &[DeviceId],
     created_at_unix: i64,
 ) -> Result<(), AuthFailure> {
     let epoch = i64::try_from(epoch).map_err(|_| AuthFailure::Internal)?;
@@ -1789,6 +1849,30 @@ async fn snapshot_commit_deliveries(
     let inserted = i64::try_from(inserted.rows_affected()).map_err(|_| AuthFailure::Internal)?;
     if inserted != device_count {
         return Err(AuthFailure::Internal);
+    }
+    if !removed_recipient_device_ids.is_empty() {
+        let removed_device_ids = removed_recipient_device_ids
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>();
+        let inserted = sqlx::query(
+            "INSERT INTO e2ee_commit_deliveries
+                (group_id, epoch, device_id, acked_at_unix)
+             SELECT $1, $2, removed.device_id, NULL
+             FROM UNNEST($3::TEXT[]) AS removed(device_id)
+             ON CONFLICT (group_id, epoch, device_id) DO NOTHING",
+        )
+        .bind(group_id.to_string())
+        .bind(epoch)
+        .bind(&removed_device_ids)
+        .execute(&mut **transaction)
+        .await
+        .map_err(|_| AuthFailure::Internal)?;
+        let inserted =
+            usize::try_from(inserted.rows_affected()).map_err(|_| AuthFailure::Internal)?;
+        if inserted != removed_recipient_device_ids.len() {
+            return Err(AuthFailure::Internal);
+        }
     }
     Ok(())
 }
@@ -2878,6 +2962,7 @@ pub(crate) async fn create_mls_group_conversation(
         group_id,
         INITIAL_MLS_EPOCH,
         committer_device_id,
+        &[],
         now,
     )
     .await?;
@@ -3438,6 +3523,7 @@ pub(crate) async fn create_mls_encrypted_channel(
         group_id,
         INITIAL_MLS_EPOCH,
         committer_device_id,
+        &[],
         now,
     )
     .await?;
@@ -3673,6 +3759,7 @@ pub(crate) async fn create_mls_conversation(
         group_id,
         INITIAL_MLS_EPOCH,
         committer_device_id,
+        &[],
         now,
     )
     .await?;
@@ -3882,6 +3969,7 @@ pub(crate) async fn upgrade_mls_conversation(
         group_id,
         INITIAL_MLS_EPOCH,
         committer_device_id,
+        &[],
         now,
     )
     .await?;
@@ -4510,8 +4598,14 @@ pub(crate) async fn get_group_commit_mailbox(
     let now = now_unix();
     let mut transaction = pool.begin().await.map_err(|_| AuthFailure::Internal)?;
     require_active_owned_device(&mut transaction, auth.user_id, device_id).await?;
-    let _group =
-        get_group_for_member_in_transaction(&mut transaction, group_id, auth.user_id).await?;
+    let _group = lock_group_for_member_or_commit_recipient(
+        &mut transaction,
+        group_id,
+        auth.user_id,
+        device_id,
+        now,
+    )
+    .await?;
     let rows = sqlx::query(
         "SELECT k.epoch, k.prior_epoch, k.committer_device_id, k.commit_blob,
                 CASE WHEN EXISTS (
@@ -4638,7 +4732,14 @@ pub(crate) async fn ack_group_commits(
     let now = now_unix();
     let mut transaction = pool.begin().await.map_err(|_| AuthFailure::Internal)?;
     require_active_owned_device(&mut transaction, auth.user_id, device_id).await?;
-    let _group = lock_group_for_member(&mut transaction, group_id, auth.user_id).await?;
+    let _group = lock_group_for_member_or_commit_recipient(
+        &mut transaction,
+        group_id,
+        auth.user_id,
+        device_id,
+        now,
+    )
+    .await?;
     let acknowledged_epochs: Vec<i64> = sqlx::query_scalar(
         "UPDATE e2ee_commit_deliveries d
          SET acked_at_unix = COALESCE(d.acked_at_unix, $1)
@@ -5031,6 +5132,15 @@ pub(crate) async fn post_group_commit(
         (None, None) => None,
         _ => return Err(AuthFailure::InvalidRequest),
     };
+    let removed_recipient_device_ids = match &payload.membership_change {
+        Some(MlsMembershipChange::Remove { leaves }) => leaves
+            .iter()
+            .map(|leaf| {
+                DeviceId::try_from(leaf.device_id.clone()).map_err(|_| AuthFailure::InvalidRequest)
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        _ => Vec::new(),
+    };
     if payload.prior_epoch.checked_add(1) != Some(payload.epoch) {
         return Err(AuthFailure::InvalidRequest);
     }
@@ -5225,6 +5335,7 @@ pub(crate) async fn post_group_commit(
         group_id,
         payload.epoch,
         committer_device_id,
+        &removed_recipient_device_ids,
         now,
     )
     .await?;

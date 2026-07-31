@@ -306,6 +306,11 @@ split is maintained in `plans/PLAN_E2EE_IMPL.md`.
   Later native passes skip additional proposals for that group while the
   authenticated removal is pending, but continue draining commits so this
   transition cannot deadlock behind the duplicate-proposal guard.
+- Commit fanout snapshots the exact removed device before its routing leaf
+  disappears. That active owned device may read and acknowledge only its
+  unexpired eviction commit after membership deletion; it receives no message
+  access or later epochs. The target can therefore authenticate its
+  cryptographic eviction without regaining Delivery Service membership.
 - The native coordinator rejects an external Remove without a bounded
   reconciliation deadline. After MLS authentication, it atomically persists
   the deadline with the exact root-certified target leaf and retry outboxes.
