@@ -4,6 +4,7 @@ on:
   push:
     branches: ["main"]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,6 +15,9 @@ concurrency:
 
 jobs:
   changes:
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
@@ -24,6 +28,7 @@ jobs:
 
       - name: Detect changed paths
         id: filter
+        if: github.event_name == 'pull_request'
         uses: dorny/paths-filter@v3
         with:
           filters: |
@@ -32,11 +37,13 @@ jobs:
               - 'Cargo.lock'
               - 'rust-toolchain.toml'
               - 'apps/filament-server/**'
-              - 'apps/filament-client-desktop/src-tauri/**'
+              - 'apps/filament-client-desktop/**'
               - 'crates/**'
               - '.github/workflows/ci.yml'
               - '.github/workflows/security.yml'
               - '.github/workflows/codeql.yml'
+              - 'docs/adr/0003-e2ee-roots-of-trust.md'
+              - 'THIRD_PARTY_NOTICES.txt'
             web:
               - 'apps/filament-client-web/**'
               - '.github/workflows/ci.yml'
@@ -44,7 +51,7 @@ jobs:
 
   rust:
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true'
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -75,6 +82,11 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
+      - name: Install Tauri Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
       - name: Rust format check
         run: cargo fmt --all --check
 
@@ -89,7 +101,7 @@ jobs:
 
   web-tests:
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.web == 'true'
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -135,7 +147,7 @@ jobs:
 
   web-build:
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.web == 'true'
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -156,3 +168,759 @@ jobs:
 
       - name: Build web client
         run: npm run build
+
+  packaged-client-linux:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.93.0
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            apps/filament-client-web/package-lock.json
+            apps/filament-client-desktop/package-lock.json
+
+      - name: Install Tauri Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev lsof xvfb dbus-daemon
+
+      - name: Install locked application dependencies
+        run: |
+          npm --prefix apps/filament-client-web ci
+          npm --prefix apps/filament-client-desktop ci
+
+      - name: Verify package policy tests
+        run: npm --prefix apps/filament-client-desktop run test:package-policy
+
+      - name: Verify runner architecture
+        run: test "$(uname -m)" = "x86_64"
+
+      - name: Build unsigned local Linux packages
+        working-directory: apps/filament-client-desktop
+        env:
+          # linuxdeploy must preserve the exact host compared after installation.
+          NO_STRIP: "true"
+        run: npm run build -- --debug --bundles deb,appimage --ci --no-sign
+
+      - name: Separate the linuxdeploy working tree from finished packages
+        shell: bash
+        run: |
+          # The temporary AppDir contains internal links (including .DirIcon).
+          # No links are allowed anywhere under the verified output root.
+          APP_DIR="target/debug/bundle/appimage/Filament.AppDir"
+          test -d "$APP_DIR"
+          test ! -L "$APP_DIR"
+          mv -T -- "$APP_DIR" "$RUNNER_TEMP/Filament.AppDir"
+
+      - name: Verify package contents and checksums
+        run: >-
+          npm --prefix apps/filament-client-desktop run verify:package --
+          --platform linux
+          --architecture x86_64
+          --bundle-root target/debug/bundle
+          --web-dist apps/filament-client-web/dist
+          --manifest target/package-evidence/linux-x86_64/manifest.json
+          --checksums target/package-evidence/linux-x86_64/SHA256SUMS
+
+      - name: Install and launch Debian package offline
+        shell: bash
+        run: |
+          mapfile -t DEB_FILES < <(find "$GITHUB_WORKSPACE/target/debug/bundle/deb" -maxdepth 1 -type f -name '*.deb' -print)
+          test "${#DEB_FILES[@]}" -eq 1
+          sudo apt-get install -y "${DEB_FILES[0]}"
+          INSTALLED_EXECUTABLE="$(command -v filament)"
+          test -x "$INSTALLED_EXECUTABLE"
+          dbus-run-session -- xvfb-run -a npm --prefix apps/filament-client-desktop run smoke:desktop -- \
+            --platform linux \
+            --installer deb \
+            --executable "$INSTALLED_EXECUTABLE" \
+            --reference "$GITHUB_WORKSPACE/target/debug/filament" \
+            --evidence "$GITHUB_WORKSPACE/target/package-evidence/linux-x86_64/deb-launch.json"
+
+      - name: Launch AppImage offline
+        shell: bash
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          mapfile -t APPIMAGE_FILES < <(find "$GITHUB_WORKSPACE/target/debug/bundle/appimage" -maxdepth 1 -type f -name '*.AppImage' -print)
+          test "${#APPIMAGE_FILES[@]}" -eq 1
+          cp "${APPIMAGE_FILES[0]}" "$RUNNER_TEMP/Filament.AppImage"
+          chmod u+x "$RUNNER_TEMP/Filament.AppImage"
+          dbus-run-session -- xvfb-run -a npm --prefix apps/filament-client-desktop run smoke:desktop -- \
+            --platform linux \
+            --executable "$RUNNER_TEMP/Filament.AppImage" \
+            --reference "${APPIMAGE_FILES[0]}" \
+            --evidence "$GITHUB_WORKSPACE/target/package-evidence/linux-x86_64/appimage-launch.json"
+
+      - name: Test native device eligibility and rotation recovery
+        run: cargo test --locked -p filament-client-desktop-security --lib
+
+      - name: Upload verified Linux smoke artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: filament-linux-x86_64-smoke
+          path: |
+            target/debug/bundle/deb/*.deb
+            target/debug/bundle/appimage/*.AppImage
+            target/package-evidence/linux-x86_64/manifest.json
+            target/package-evidence/linux-x86_64/SHA256SUMS
+            target/package-evidence/linux-x86_64/deb-launch.json
+            target/package-evidence/linux-x86_64/appimage-launch.json
+          if-no-files-found: error
+          retention-days: 7
+
+  packaged-client-macos:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true'
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            architecture: aarch64
+            runner_architecture: arm64
+          - runner: macos-15-intel
+            architecture: x86_64
+            runner_architecture: x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.93.0
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            apps/filament-client-web/package-lock.json
+            apps/filament-client-desktop/package-lock.json
+
+      - name: Install locked application dependencies
+        run: |
+          npm --prefix apps/filament-client-web ci
+          npm --prefix apps/filament-client-desktop ci
+
+      - name: Verify package policy tests
+        run: npm --prefix apps/filament-client-desktop run test:package-policy
+
+      - name: Verify runner architecture
+        run: test "$(uname -m)" = "${{ matrix.runner_architecture }}"
+
+      - name: Build unsigned local macOS app
+        working-directory: apps/filament-client-desktop
+        run: npm run build -- --debug --bundles app --ci --no-sign
+
+      - name: Create noninteractive macOS disk image
+        run: |
+          mkdir -p target/debug/bundle/dmg
+          # Hosted macOS can briefly hold a disk-image resource. Retry only
+          # this error during creation, never a verification or launch failure.
+          for attempt in 1 2 3; do
+            if output="$(LC_ALL=C hdiutil create \
+              -volname Filament \
+              -srcfolder target/debug/bundle/macos/Filament.app \
+              -ov \
+              -format UDZO \
+              target/debug/bundle/dmg/Filament_${{ matrix.architecture }}.dmg 2>&1)"; then
+              echo "$output"
+              break
+            fi
+            echo "$output" >&2
+            if [[ "$output" != "hdiutil: create failed - Resource busy" || "$attempt" == 3 ]]; then
+              exit 1
+            fi
+            sleep "$((attempt * 2))"
+          done
+
+      - name: Verify package contents and checksums
+        run: >-
+          npm --prefix apps/filament-client-desktop run verify:package --
+          --platform macos
+          --architecture ${{ matrix.architecture }}
+          --bundle-root target/debug/bundle
+          --web-dist apps/filament-client-web/dist
+          --manifest target/package-evidence/macos-${{ matrix.architecture }}/manifest.json
+          --checksums target/package-evidence/macos-${{ matrix.architecture }}/SHA256SUMS
+
+      - name: Mount packaged disk image
+        run: |
+          mkdir -p "$RUNNER_TEMP/filament-dmg"
+          hdiutil attach \
+            -nobrowse \
+            -readonly \
+            -mountpoint "$RUNNER_TEMP/filament-dmg" \
+            target/debug/bundle/dmg/Filament_${{ matrix.architecture }}.dmg
+
+      - name: Launch packaged macOS app offline
+        run: >-
+          npm --prefix apps/filament-client-desktop run smoke:desktop --
+          --platform macos
+          --executable "$RUNNER_TEMP/filament-dmg/Filament.app/Contents/MacOS/filament"
+          --reference "$GITHUB_WORKSPACE/target/debug/bundle/macos/Filament.app"
+          --evidence "$GITHUB_WORKSPACE/target/package-evidence/macos-${{ matrix.architecture }}/dmg-launch.json"
+
+      - name: Check the macOS resource seal on a disposable ad hoc copy
+        shell: bash
+        run: |
+          probe="$(mktemp -d "$RUNNER_TEMP/seal.XXXXXX")/Filament.app"
+          ditto "$RUNNER_TEMP/filament-dmg/Filament.app" "$probe"
+          codesign --force --sign - --options runtime --timestamp=none "$probe"
+          codesign --verify --deep --strict "$probe"
+          printf '\nprobe\n' >>"$probe/Contents/Resources/THIRD_PARTY_NOTICES.txt"
+          if codesign --verify --deep --strict "$probe"; then
+            echo "codesign accepted a modified resource"
+            exit 1
+          fi
+
+      - name: Unmount packaged disk image
+        if: always()
+        run: hdiutil detach "$RUNNER_TEMP/filament-dmg" || true
+
+      - name: Test native device eligibility and rotation recovery
+        run: cargo test --locked -p filament-client-desktop-security --lib
+
+      - name: Upload verified macOS smoke artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: filament-macos-${{ matrix.architecture }}-smoke
+          path: |
+            target/debug/bundle/macos/*.app
+            target/debug/bundle/dmg/*.dmg
+            target/package-evidence/macos-${{ matrix.architecture }}/manifest.json
+            target/package-evidence/macos-${{ matrix.architecture }}/SHA256SUMS
+            target/package-evidence/macos-${{ matrix.architecture }}/dmg-launch.json
+          if-no-files-found: error
+          retention-days: 7
+
+  packaged-client-windows:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.93.0
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            apps/filament-client-web/package-lock.json
+            apps/filament-client-desktop/package-lock.json
+
+      - name: Install locked application dependencies
+        run: |
+          npm --prefix apps/filament-client-web ci
+          npm --prefix apps/filament-client-desktop ci
+
+      - name: Verify package policy tests
+        run: npm --prefix apps/filament-client-desktop run test:package-policy
+
+      - name: Verify runner architecture
+        shell: pwsh
+        run: |
+          if ($env:PROCESSOR_ARCHITECTURE -ne "AMD64") {
+            throw "packaged Windows build requires x86_64"
+          }
+
+      - name: Build unsigned local Windows package
+        working-directory: apps/filament-client-desktop
+        run: npm run build -- --debug --bundles msi --ci --no-sign
+
+      - name: Verify package contents and checksums
+        run: >-
+          npm --prefix apps/filament-client-desktop run verify:package --
+          --platform windows
+          --architecture x86_64
+          --bundle-root target/debug/bundle
+          --web-dist apps/filament-client-web/dist
+          --manifest target/package-evidence/windows-x86_64/manifest.json
+          --checksums target/package-evidence/windows-x86_64/SHA256SUMS
+
+      - name: Install Windows package
+        shell: pwsh
+        run: |
+          $msiFiles = @(Get-ChildItem "$env:GITHUB_WORKSPACE\target\debug\bundle\msi\*.msi")
+          if ($msiFiles.Count -ne 1) {
+            throw "expected exactly one MSI package"
+          }
+          $installer = Start-Process msiexec.exe `
+            -ArgumentList "/i `"$($msiFiles[0].FullName)`" /qn /norestart" `
+            -Wait `
+            -PassThru
+          if ($installer.ExitCode -ne 0) {
+            throw "MSI installation failed"
+          }
+          $registryPaths = @(
+            "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*",
+            "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*",
+            "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*"
+          )
+          $registryCandidates = @(
+            Get-ItemProperty -Path $registryPaths -ErrorAction SilentlyContinue |
+              Where-Object { $_.DisplayName -eq "Filament" -and $_.InstallLocation } |
+              ForEach-Object { Join-Path $_.InstallLocation "filament.exe" }
+          )
+          $candidates = @($registryCandidates) + @(
+            "$env:LOCALAPPDATA\Filament\filament.exe",
+            "$env:LOCALAPPDATA\Programs\Filament\filament.exe",
+            "$env:ProgramFiles\Filament\filament.exe",
+            "${env:ProgramFiles(x86)}\Filament\filament.exe"
+          )
+          $candidates = @(
+            $candidates |
+              Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } |
+              Sort-Object -Unique
+          )
+          if ($candidates.Count -ne 1) {
+            throw "expected exactly one installed Filament executable"
+          }
+          "FILAMENT_INSTALLED_EXECUTABLE=$($candidates[0])" |
+            Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "FILAMENT_INSTALLER_PATH=$($msiFiles[0].FullName)" |
+            Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Launch installed Windows app offline
+        run: >-
+          npm --prefix apps/filament-client-desktop run smoke:desktop --
+          --platform windows
+          --installer msi
+          --executable "$env:FILAMENT_INSTALLED_EXECUTABLE"
+          --reference "$env:GITHUB_WORKSPACE\target\debug\filament.exe"
+          --evidence "$env:GITHUB_WORKSPACE\target\package-evidence\windows-x86_64\msi-launch.json"
+
+      - name: Uninstall Windows package
+        if: always() && env.FILAMENT_INSTALLER_PATH != ''
+        shell: pwsh
+        run: |
+          $uninstaller = Start-Process msiexec.exe `
+            -ArgumentList "/x `"$env:FILAMENT_INSTALLER_PATH`" /qn /norestart" `
+            -Wait `
+            -PassThru
+          if ($uninstaller.ExitCode -ne 0) {
+            throw "MSI uninstall failed"
+          }
+
+      - name: Test native device eligibility and rotation recovery
+        run: cargo test --locked -p filament-client-desktop-security --lib
+
+      - name: Upload verified Windows smoke artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: filament-windows-x86_64-smoke
+          path: |
+            target/debug/bundle/msi/*.msi
+            target/package-evidence/windows-x86_64/manifest.json
+            target/package-evidence/windows-x86_64/SHA256SUMS
+            target/package-evidence/windows-x86_64/msi-launch.json
+          if-no-files-found: error
+          retention-days: 7
+
+  packaged-client-android:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      ANDROID_API_LEVEL: "36"
+      ANDROID_BUILD_TOOLS_VERSION: "36.0.0"
+      ANDROID_NDK_VERSION: "27.2.12479018"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.93.0
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            apps/filament-client-web/package-lock.json
+            apps/filament-client-desktop/package-lock.json
+
+      - name: Install exact Android SDK and NDK
+        shell: bash
+        run: |
+          SDK_MANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDK_MANAGER"
+          printf 'y\n%.0s' {1..20} | "$SDK_MANAGER" --licenses >/dev/null
+          "$SDK_MANAGER" \
+            "platforms;android-$ANDROID_API_LEVEL" \
+            "build-tools;$ANDROID_BUILD_TOOLS_VERSION" \
+            "platform-tools" \
+            "emulator" \
+            "system-images;android-$ANDROID_API_LEVEL;google_apis;x86_64" \
+            "ndk;$ANDROID_NDK_VERSION"
+          test -x "$ANDROID_HOME/platform-tools/adb"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          NDK_HOME="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
+          # Vendored OpenSSL uses cc-rs to locate ranlib. Modern NDKs ship
+          # llvm-ranlib instead of the old target-prefixed binutils.
+          RANLIB="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ranlib"
+          test -x "$RANLIB"
+          {
+            echo "NDK_HOME=$NDK_HOME"
+            echo "ANDROID_USER_HOME=$HOME/.android"
+            echo "ANDROID_EMULATOR_HOME=$HOME/.android"
+            echo "ANDROID_AVD_HOME=$HOME/.android/avd"
+            echo "RANLIB_aarch64_linux_android=$RANLIB"
+            echo "RANLIB_x86_64_linux_android=$RANLIB"
+          } >> "$GITHUB_ENV"
+
+      - name: Verify Android emulator prerequisites
+        shell: bash
+        run: |
+          test "$(command -v adb)" = "$ANDROID_HOME/platform-tools/adb"
+          adb version
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod 0660 /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+
+      - name: Create and locate the API 36 virtual device
+        shell: bash
+        run: |
+          mkdir -p "$ANDROID_AVD_HOME"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
+            --force \
+            --name filament-api36-smoke \
+            --device pixel_6 \
+            --path "$ANDROID_AVD_HOME/filament-api36-smoke.avd" \
+            --package "system-images;android-$ANDROID_API_LEVEL;google_apis;x86_64" < /dev/null
+          test -s "$ANDROID_AVD_HOME/filament-api36-smoke.ini"
+          test -s "$ANDROID_AVD_HOME/filament-api36-smoke.avd/config.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx 'filament-api36-smoke'
+
+      - name: Install locked application dependencies
+        run: |
+          npm --prefix apps/filament-client-web ci
+          npm --prefix apps/filament-client-desktop ci
+
+      - name: Verify package policy tests
+        run: npm --prefix apps/filament-client-desktop run test:package-policy
+
+      - name: Generate pinned Android project
+        working-directory: apps/filament-client-desktop
+        run: npm run android:init -- --ci --skip-targets-install
+
+      - name: Verify generated Android platform contract
+        working-directory: apps/filament-client-desktop
+        run: |
+          GRADLE_FILE="src-tauri/gen/android/app/build.gradle.kts"
+          grep -F 'compileSdk = 36' "$GRADLE_FILE"
+          grep -F 'minSdk = 33' "$GRADLE_FILE"
+          grep -F 'targetSdk = 36' "$GRADLE_FILE"
+          grep -F 'manifestPlaceholders["usesCleartextTraffic"] = "false"' "$GRADLE_FILE"
+
+      - name: Build local Android arm64 packages
+        working-directory: apps/filament-client-desktop
+        env:
+          FILAMENT_NATIVE_API_ORIGIN: https://127.0.0.1:9
+        run: npm run android:build -- --target aarch64 --apk --aab --ci
+
+      - name: Stage and verify Android arm64 artifacts
+        shell: bash
+        run: |
+          shopt -s globstar nullglob
+          APK_FILES=(apps/filament-client-desktop/src-tauri/gen/android/app/build/outputs/**/*.apk)
+          AAB_FILES=(apps/filament-client-desktop/src-tauri/gen/android/app/build/outputs/**/*.aab)
+          test "${#APK_FILES[@]}" -eq 1
+          test "${#AAB_FILES[@]}" -eq 1
+          APK_ENTRIES="$(unzip -Z1 "${APK_FILES[0]}")"
+          AAB_ENTRIES="$(unzip -Z1 "${AAB_FILES[0]}")"
+          printf '%s\n' "$APK_ENTRIES" | grep -E '^lib/arm64-v8a/[^/]+\.so$'
+          printf '%s\n' "$AAB_ENTRIES" | grep -E '^base/lib/arm64-v8a/[^/]+\.so$'
+          if printf '%s\n' "$APK_ENTRIES" | grep -E '^lib/' | grep -Ev '^lib/arm64-v8a/' >/dev/null; then
+            echo "APK contains a non-arm64 native library" >&2
+            exit 1
+          fi
+          if printf '%s\n' "$AAB_ENTRIES" | grep -E '^base/lib/' | grep -Ev '^base/lib/arm64-v8a/' >/dev/null; then
+            echo "AAB contains a non-arm64 native library" >&2
+            exit 1
+          fi
+          STAGE_ROOT="target/package-artifacts/android-aarch64"
+          mkdir -p "$STAGE_ROOT/apk" "$STAGE_ROOT/bundle"
+          cp "${APK_FILES[0]}" "$STAGE_ROOT/apk/$(basename "${APK_FILES[0]}")"
+          cp "${AAB_FILES[0]}" "$STAGE_ROOT/bundle/$(basename "${AAB_FILES[0]}")"
+
+      - name: Verify Android package contents and checksums
+        run: >-
+          npm --prefix apps/filament-client-desktop run verify:package --
+          --platform android
+          --architecture aarch64
+          --bundle-root target/package-artifacts/android-aarch64
+          --web-dist apps/filament-client-web/dist
+          --manifest target/package-evidence/android-aarch64/manifest.json
+          --checksums target/package-evidence/android-aarch64/SHA256SUMS
+
+      - name: Build Android simulator smoke package
+        working-directory: apps/filament-client-desktop
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          FILAMENT_NATIVE_API_ORIGIN: https://127.0.0.1:9
+        run: npm run android:build -- --target x86_64 --apk --debug --ci
+
+      - name: Start pinned Android API 36 simulator
+        id: emulator
+        shell: bash
+        run: |
+          df -h "$HOME"
+          adb start-server
+          nohup "$ANDROID_HOME/emulator/emulator" \
+            -avd filament-api36-smoke \
+            -port 5554 \
+            -no-window \
+            -no-audio \
+            -no-boot-anim \
+            -no-snapshot \
+            -wipe-data \
+            -gpu swiftshader \
+            >"$RUNNER_TEMP/filament-android-emulator.log" 2>&1 &
+          EMULATOR_PID=$!
+          if ! timeout 120 adb -s emulator-5554 wait-for-device; then
+            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              echo "Android emulator exited before adb connected" >&2
+            fi
+            grep -Ei 'ERROR|FATAL|PANIC' "$RUNNER_TEMP/filament-android-emulator.log" | tail -c 2048 >&2 || true
+            exit 1
+          fi
+          timeout 300 bash -eu -o pipefail <<'WAIT_FOR_BOOT'
+          until test "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = "1"; do
+            sleep 2
+          done
+          WAIT_FOR_BOOT
+
+      - name: Install and launch Android package offline
+        shell: bash
+        run: |
+          shopt -s globstar nullglob
+          APK_FILES=(apps/filament-client-desktop/src-tauri/gen/android/app/build/outputs/**/*debug*.apk)
+          test "${#APK_FILES[@]}" -eq 1
+          unzip -Z1 "${APK_FILES[0]}" | grep -E '^lib/x86_64/[^/]+\.so$'
+          npm --prefix apps/filament-client-desktop run smoke:mobile -- \
+            --platform android \
+            --package "$GITHUB_WORKSPACE/${APK_FILES[0]}" \
+            --device emulator-5554 \
+            --evidence "$GITHUB_WORKSPACE/target/package-evidence/android-aarch64/simulator-launch.json"
+
+      - name: Stop Android simulator
+        if: always() && steps.emulator.outcome == 'success'
+        run: adb -s emulator-5554 emu kill
+
+      - name: Upload verified Android package artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: filament-android-aarch64-smoke
+          path: |
+            target/package-artifacts/android-aarch64/**/*.apk
+            target/package-artifacts/android-aarch64/**/*.aab
+            target/package-evidence/android-aarch64/manifest.json
+            target/package-evidence/android-aarch64/SHA256SUMS
+            target/package-evidence/android-aarch64/simulator-launch.json
+          if-no-files-found: error
+          retention-days: 7
+
+  packaged-client-ios:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true'
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.93.0
+          targets: aarch64-apple-ios-sim
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            apps/filament-client-web/package-lock.json
+            apps/filament-client-desktop/package-lock.json
+
+      - name: Verify full Xcode and iOS SDKs
+        run: |
+          test "$(uname -m)" = "arm64"
+          test -d /Applications/Xcode.app
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk iphonesimulator --show-sdk-path
+
+      - name: Install locked application dependencies
+        run: |
+          npm --prefix apps/filament-client-web ci
+          npm --prefix apps/filament-client-desktop ci
+
+      - name: Verify package policy tests
+        run: npm --prefix apps/filament-client-desktop run test:package-policy
+
+      - name: Generate pinned iOS project
+        working-directory: apps/filament-client-desktop
+        run: npm run ios:init -- --ci --skip-targets-install
+
+      - name: Verify generated iOS platform contract
+        working-directory: apps/filament-client-desktop
+        run: |
+          PROJECT_FILE="$(find src-tauri/gen/apple -path '*.xcodeproj/project.pbxproj' -type f -print)"
+          test -n "$PROJECT_FILE"
+          test "$(printf '%s\n' "$PROJECT_FILE" | wc -l | tr -d ' ')" = "1"
+          grep -F 'IPHONEOS_DEPLOYMENT_TARGET = 17.0' "$PROJECT_FILE"
+          grep -F 'PRODUCT_BUNDLE_IDENTIFIER = com.filament.desktop' "$PROJECT_FILE"
+
+      - name: Start the iOS simulator before the app build
+        shell: bash
+        run: |
+          IOS_SMOKE_DEVICE="$(
+            xcrun simctl list devices available --json |
+              jq -er '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.isAvailable and (.name | startswith("iPhone")))][0].udid'
+          )"
+          [[ "$IOS_SMOKE_DEVICE" =~ ^[0-9a-fA-F-]{36}$ ]]
+          echo "::add-mask::$IOS_SMOKE_DEVICE"
+          xcrun simctl boot "$IOS_SMOKE_DEVICE"
+          echo "IOS_SMOKE_DEVICE=$IOS_SMOKE_DEVICE" >> "$GITHUB_ENV"
+
+      - name: Build unsigned local iOS simulator app
+        working-directory: apps/filament-client-desktop
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          FILAMENT_NATIVE_API_ORIGIN: https://127.0.0.1:9
+        run: npm run ios:build -- --target aarch64-sim --debug --ci --no-sign
+
+      - name: Verify iOS simulator architecture and metadata
+        shell: bash
+        run: |
+          APP_ROOT="apps/filament-client-desktop/src-tauri/gen/apple/build"
+          APP_COUNT="$(find "$APP_ROOT" -type d -name '*.app' -prune | wc -l | tr -d ' ')"
+          test "$APP_COUNT" = "1"
+          APP_PATH="$(find "$APP_ROOT" -type d -name '*.app' -prune -print)"
+          PLIST_PATH="$APP_PATH/Info.plist"
+          test -f "$PLIST_PATH"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST_PATH")" = "com.filament.desktop"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$PLIST_PATH")" = "17.0"
+          EXECUTABLE_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$PLIST_PATH")"
+          test -x "$APP_PATH/$EXECUTABLE_NAME"
+          test "$(lipo -archs "$APP_PATH/$EXECUTABLE_NAME")" = "arm64"
+
+      - name: Verify iOS package contents and checksums
+        run: >-
+          npm --prefix apps/filament-client-desktop run verify:package --
+          --platform ios
+          --architecture aarch64_simulator
+          --bundle-root apps/filament-client-desktop/src-tauri/gen/apple/build
+          --web-dist apps/filament-client-web/dist
+          --manifest target/package-evidence/ios-aarch64-simulator/manifest.json
+          --checksums target/package-evidence/ios-aarch64-simulator/SHA256SUMS
+
+      - name: Install and launch iOS package offline
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          APP_ROOT="apps/filament-client-desktop/src-tauri/gen/apple/build"
+          APP_PATH="$(find "$APP_ROOT" -type d -name '*.app' -prune -print)"
+          test -n "$APP_PATH"
+          test "$(printf '%s\n' "$APP_PATH" | wc -l | tr -d ' ')" = "1"
+          xcrun simctl bootstatus "$IOS_SMOKE_DEVICE" -b
+          npm --prefix apps/filament-client-desktop run smoke:mobile -- \
+            --platform ios \
+            --package "$GITHUB_WORKSPACE/$APP_PATH" \
+            --device "$IOS_SMOKE_DEVICE" \
+            --evidence "$GITHUB_WORKSPACE/target/package-evidence/ios-aarch64-simulator/simulator-launch.json"
+
+      - name: Shut down the iOS simulator
+        if: always() && env.IOS_SMOKE_DEVICE != ''
+        run: xcrun simctl shutdown "$IOS_SMOKE_DEVICE"
+
+      - name: Upload verified iOS simulator artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: filament-ios-aarch64-simulator-smoke
+          path: |
+            apps/filament-client-desktop/src-tauri/gen/apple/build/**/*.app
+            target/package-evidence/ios-aarch64-simulator/manifest.json
+            target/package-evidence/ios-aarch64-simulator/SHA256SUMS
+            target/package-evidence/ios-aarch64-simulator/simulator-launch.json
+          if-no-files-found: error
+          retention-days: 7
+
+  packaged-clients:
+    name: All five packaged clients
+    needs:
+      - changes
+      - packaged-client-linux
+      - packaged-client-macos
+      - packaged-client-windows
+      - packaged-client-android
+      - packaged-client-ios
+    if: >-
+      !cancelled() && (needs.changes.result != 'success' || github.event_name != 'pull_request' ||
+      needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true')
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: Require every platform and both macOS architectures
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          jq -e 'length == 6 and all(.[]; . == "success")' <<<"$RESULTS"
+          echo "Package checks passed for Linux, macOS (arm64 and Intel), Windows, Android and iOS. User testing is tracked separately." >> "$GITHUB_STEP_SUMMARY"

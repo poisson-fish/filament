@@ -1,4 +1,4 @@
-# PLAN_E2EE.md (v2.1 — MLS baseline)
+# PLAN_E2EE.md (v2.2 — MLS baseline)
 
 ## Objective
 Design a security-first end-to-end encryption (E2EE) roadmap for Filament DMs, group DMs, guild encrypted channels, and calls, built on a single MLS (RFC 9420) stack via OpenMLS, and designed against a hostile server operator with full archive capability. Compatible with:
@@ -31,10 +31,12 @@ Design principles:
 - Metadata minimization, not metadata elimination (see Non-goals).
 - Default plaintext compatibility: encryption is opt-in and explicit; upgrades never silently downgrade.
 
-## Baseline Reality (Today)
-- Current DMs/guild chat are server-readable.
-- Search indexing (Tantivy), moderation workflows, and rich server-side query assume plaintext availability. For E2EE conversations these move client-side or are explicitly unavailable (see Moderation and Search sections).
-- Gateway and REST contracts are typed/versioned and already enforce payload limits.
+## Current implementation and next work
+The [implementation log](PLAN_E2EE_IMPL.md) tracks the OpenMLS core, packaged
+client work and Phase 6 encrypted channels. Plaintext remains the production
+messaging path. The [hostile-server plan](PLAN_E2EE_HOSTILE_SERVER.md) sets
+out the proposed work for client qualification, authenticated
+state and client-enforced permissions. Its release gates remain open.
 
 ## Threat Model
 ### Adversaries
@@ -45,11 +47,12 @@ Design principles:
 
 ### Security goals
 - Server cannot decrypt content for E2EE conversations.
-- Forward secrecy: compromise of any key material at time T does not reveal messages sent before T. The operator's ciphertext archive is worthless without per-message keys that no longer exist.
-- Post-compromise security: a one-time key/state theft stops working after the victim's next MLS update/commit round trip.
-- Membership integrity: the server cannot add or substitute members or devices, and can never expand a group's read audience. Membership changes are member-signed MLS proposals/commits; injected "ghost" users/devices fail signature verification at every client. Server-initiated removals exist only as signed, client-validated external proposals (Remove-only; see Moderation) — they can shrink read access, never grow it.
+- Protect previous traffic by deleting spent message keys. Account separately for retained history, backups and skipped keys.
+- Recover from one-time theft of MLS state through authenticated updates with fresh entropy. Treat compromised signing keys and persistent endpoint access separately.
+- Qualify each packaged client through CI and user testing. Check device credentials before unlocking protected state.
+- Require clients to verify membership changes against prior authenticated authority, current device eligibility and the complete resulting roster. A Delivery Service signature alone grants no membership authority.
 - Encryption-state integrity: encrypted badges derive only from successful local cryptographic verification, never from server-supplied fields.
-- Delivery integrity: withheld/dropped messages are detectable via per-sender MLS generation counters ("messages may be missing" indicator).
+- Use per-sender generation gaps to warn of possible message loss. A withheld tail may leave no local evidence.
 - Retention minimization: server retains E2EE ciphertext only transiently (mailbox model), shrinking the harvest-now-decrypt-later surface.
 
 ### Non-goals
@@ -59,8 +62,8 @@ Design principles:
 - Post-quantum authentication in v1 (PQ confidentiality is roadmapped; PQ signatures are deferred industry-wide because auth attacks cannot be harvested).
 
 ### Acknowledged residual risks (documented in trust disclosures)
-- First-contact key claims are TOFU until users verify safety numbers or key transparency ships (Phase 8).
-- The server can withhold or reorder ciphertext (detectable, not preventable).
+- Require independent verification for first contact until audited directory proofs and independent checkpoints are available.
+- Withholding and partitions can be invisible locally. Suspend live operations when independent freshness evidence expires.
 - Packaged-client build integrity is a trust dependency; build machines and signing-key custody can be compromised. Mitigated by signed, reproducible builds and downgrade-protected updates (see Supply Chain); signing proves origin, not honesty.
 - A compromised webview/renderer inside a packaged client can read plaintext currently displayed, even though key material is isolated in the native core (see Client Architecture).
 
@@ -68,14 +71,14 @@ Design principles:
 Adopt MLS (RFC 9420) via OpenMLS for every E2EE domain:
 - 1:1 DM: a 2-member MLS group.
 - Group DM: an MLS group.
-- Guild encrypted channel: a large MLS group whose membership tracks channel authorization.
-- Voice/video: SFrame media encryption keyed from the MLS `exporter_secret` of the corresponding group epoch.
+- Give each encrypted guild channel its own MLS group under authenticated read policy.
+- Use a fresh MLS group for each call and derive media keys only for participating devices.
 
 Rationale (record in ADR):
-- Member-signed commits + transcript hash give cryptographic membership agreement: the anti-ghost-user property by construction, which sender-key designs must hand-build.
+- MLS authenticates the group transcript. Filament verifies credentials, device status and authorization for each transition.
 - O(log N) rekeying makes guild-scale encrypted channels feasible; epochs give crisp add/remove semantics (removal = cryptographic eviction).
 - Exporter secrets key SFrame directly (precedent: Discord's DAVE protocol uses MLS for E2EE calls).
-- Single-server deployment trivially provides the total ordering of commits that MLS's Delivery Service requires — our architecture's structural advantage.
+- A single honest server can serialize commits. Clients still need independent consistency checks when the operator can fork delivery.
 - One stack for 1:1/group/guild/calls = one dependency, one supply-chain review, one audit surface.
 - Rejected alternatives (record with rationale): libsignal (AGPL-3.0, fails license gate; infra-coupled), vodozemac/Olm+Megolm (weaker group PCS/removal discipline, no membership authentication, no exporter analog, no PQ path), static per-device asymmetric (no FS/PCS against an archive-holding adversary).
 - Accepted tradeoff: MLS application messages are leaf-signed, hence non-repudiable within the group (unlike Signal's deniable authentication). Record acceptance in ADR.
@@ -83,7 +86,7 @@ Rationale (record in ADR):
 Cryptographic parameters:
 - Baseline ciphersuite: `MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519` (0x0003). X25519 + ChaCha20-Poly1305 + Ed25519, HKDF-SHA-256 — matches our curve/AEAD family preferences with vetted-library behavior only.
 - Ciphersuite agility is mandatory in all wire formats and stored state. Adopt a hybrid post-quantum suite (X25519+ML-KEM via HPKE, e.g. X-Wing-style) as soon as standardized and vetted — target harvest-resistance for key establishment ("Level 2") as a fast follow, periodic PQ rekeying ("Level 3") later.
-- Framing: all application messages AND commits/proposals are sent as MLS `PrivateMessage`. The server handles opaque blobs plus a minimal routing envelope; it never parses MLS interiors beyond size/shape bounds.
+- Application data uses MLS `PrivateMessage`. The current [handshake contract](../docs/SECURITY.md) uses signed public commits. Keep sensitive policy data out of public extensions.
 - Randomness: platform CSPRNG only. Key material zeroized on drop (e.g. `zeroize`), held in platform secure storage where available.
 
 ## Identity and Device Model
@@ -101,7 +104,9 @@ Cryptographic parameters:
   - device additions are signed by an existing device (QR pairing flow) and surfaced in-conversation to peers ("X added a new device")
   - device removal is first-class: triggers MLS Remove of that device's leaves from all groups (cryptographic eviction) plus KeyPackage tombstoning
 - KeyPackages (MLS's prekey analog):
-  - per-device pool of single-use KeyPackages + one signed last-resort KeyPackage with defined reuse semantics
+  - per-device pool of single-use KeyPackages + one ordered, single-use fallback;
+    reusable MLS last-resort behavior remains disabled until the corresponding
+    extension is implemented and separately reviewed
   - client replenishment on low-water mark; server-side pool size caps, claim rate limits, and claim audit logging
 - Client must:
   - pin peer root keys per user; display key-change warnings (passive indicator; blocking interstitial for previously-verified contacts)
@@ -115,18 +120,18 @@ Cryptographic parameters:
   - revisit only as an explicitly disclosed degraded trust tier (Open Decisions)
 
 ## Client Architecture (Packaged Clients)
-The unified SolidJS frontend is retained across web, desktop, and (later) mobile. E2EE changes where code and keys live, not the UI stack.
+The unified SolidJS frontend is retained across web, desktop, and mobile. E2EE changes where code and keys live, not the UI stack.
 
 - Desktop (Tauri + SolidJS):
   - UI assets are bundled inside the signed package and served from the local application protocol. Remote-loading the hosted web UI into the shell is prohibited: a webview pointed at server-delivered code is a browser with extra steps and inherits the web trust model wholesale.
   - Crypto core placement: OpenMLS and all key/state operations run in the Rust host process — not as WASM inside the webview. The webview communicates with the core over a narrow, typed IPC surface: commands and ciphertext in, plaintext and verified state out.
   - Key material never enters the JS heap. This shrinks the blast radius of any webview compromise (XSS, renderer bug, content-safety bypass) from "steal keys" to "read plaintext currently on screen."
-- Mobile (aligns with main-plan Phase 9):
-  - same shared Rust core over FFI (Swift/Kotlin bindings); platform keystores for custody; the same narrow-boundary discipline between UI and core.
+- Mobile (secure packaged-chat foundation in E2EE Phase 5.5; broader product work remains in main-plan Phase 9):
+  - Follow [ADR 0002](../docs/adr/0002-packaged-client-platforms.md) for the shared Tauri mobile host, native Rust boundary and platform keystores.
 - Device-bound keys:
   - decryption capability follows paired, certified devices — never account credentials. Account login in a non-capable client (e.g. the web app) confers nothing.
 - Update integrity:
-  - signed update manifests with downgrade protection; reproducible builds and binary transparency per Supply Chain. Code signing converts the web-model attack (silent, targeted, per-load substitution) into a release-pipeline compromise that ships an auditable artifact to every user — a necessary floor, not the full answer.
+  - Require signed update metadata, rollback protection and package integrity checks covering the bundled assets. Block updates if any required check fails.
 
 ## Key Management UX (Profile / Client Settings)
 - `Encryption` settings panel:
@@ -160,12 +165,9 @@ Forward secrecy makes server-stored ciphertext one-shot: message keys are delete
 
 ## Audience Model
 - Audience = MLS group membership. Nothing else. No per-message recipient editing, no per-send role-expansion selectors, no manual device picking. (Per-message audience editing is incompatible with MLS group semantics and created undecryptable-ghost and epoch-race states; a secret subset is simply a different conversation.)
-- Membership changes occur via member-signed MLS proposals/commits. One constrained exception: the server is registered as an MLS external sender permitted to propose removals only (ban/kick/role-loss enforcement — see Moderation); commits remain member-signed, and clients hard-reject any externally-proposed Add. The server relays and orders; it can never expand a group's read audience.
-- Guild encrypted channels: authorization-to-membership reconciliation
-  - joining a channel = an Add proposal committed by an authorized member/admin device per channel permissions
-  - leave/kick/role-loss = a Remove commit; permission changes reconcile to commits promptly (bounded reconciliation window, monitored)
-  - the server enforces WHO MAY PROPOSE (policy); clients enforce WHAT IS CRYPTOGRAPHICALLY VALID (signatures, epoch state) — both must pass
-- Stale/ambiguous state: if group state is behind or conflicted, client refreshes, rebases, and fails closed rather than sending under uncertainty.
+- Clients validate the authority for admission or eviction and the resulting device roster. Member devices commit ordinary changes. External recovery requires independent authorization. Reject external Adds. A server Remove proposal can prompt a check against independently authenticated state.
+- Read eligibility and actual device admission are separate. Losing read access requires eviction of every affected leaf. Losing only posting permission preserves readership and triggers receiver-side write enforcement.
+- Suspend affected sends during read-loss reconciliation or uncertain freshness. Rebase only after revalidating the winning state and pending intent against authenticated policy.
 
 ## Data Model (Server-Side)
 For `mls_v1` conversations, server stores:
@@ -177,7 +179,7 @@ For `mls_v1` conversations, server stores:
   - bounded sizes; contents padded client-side to size buckets (e.g. 512 B / 1 KiB / 4 KiB / 16 KiB) to blunt size fingerprinting
 - per-device delivery acknowledgments (drives mailbox GC)
 - KeyPackage pools and device certificates (public material only)
-- optionally, the group's current encrypted GroupInfo/ratchet-tree blob published by members to support joins and external-commit recovery (treated as sensitive-not-secret: it encodes membership structure, which the server already learns from routing)
+- optionally, signed GroupInfo and ratchet-tree data for joins and external-commit recovery. Treat this metadata as visible to the operator.
 
 Server must not store plaintext content, content-derived metadata, or unwrapped key material for `mls_v1` conversations. There are no mixed-mode records: a conversation's records are uniformly plaintext or uniformly MLS blobs, and clients fail closed on any record whose local verification contradicts the conversation's pinned mode.
 
@@ -187,12 +189,19 @@ Server must not store plaintext content, content-derived metadata, or unwrapped 
 - `GET /e2ee/users/{user_id}/devices` — certified device list (clients verify signatures; list is a hint, certificates are the truth)
 - `POST /e2ee/keypackages` — upload KeyPackage pool for a device
 - `POST /e2ee/keypackages/claim` — claim a KeyPackage for a target user/device (rate-limited, audited)
-- `GET /e2ee/groups/{group_id}/info` — encrypted GroupInfo for joins/recovery, where group policy allows
+- `GET /e2ee/groups/{group_id}/info` — signed GroupInfo for joins and recovery where authenticated policy allows
 
 ### Group and message transport
 - `POST /e2ee/groups/{group_id}/commits` — Delivery Service ingestion point; enforces total order per group
   - single-writer-per-epoch: the first order-valid commit for epoch N is accepted; competing commits receive a deterministic typed rejection (`409 epoch_conflict`) and clients rebase pending proposals
 - `POST /e2ee/groups/{group_id}/messages` — application `PrivateMessage` transport
+- `PUT /e2ee/groups/{group_id}/attachments/{attachment_id}` — exact-bucket
+  opaque ciphertext upload from an active group device; the client-generated
+  object ID is authenticated inside the MLS application message
+- `GET /e2ee/groups/{group_id}/attachments/{attachment_id}` — no-store opaque
+  download for a snapshotted active device
+- `POST /e2ee/groups/{group_id}/attachments/ack` — batched per-device
+  acknowledgment after client-side authentication/decryption; drives hard-delete
 - Gateway events (new), all inside the `{ v, t, d }` envelope with strict bounds:
   - `mls_message`, `mls_commit`, `mls_welcome`, `mls_proposal`
   - `device_list_update`, `keypackage_low`
@@ -214,17 +223,15 @@ Everything message-adjacent rides inside the ciphertext or is disabled:
 - Delivery-gap detection: per-sender MLS generation counters drive a "messages may be missing" indicator when gaps persist past a threshold — the honest answer to a server that withholds ciphertext.
 
 ## Moderation, Abuse, and Reporting
-E2EE removes exactly one moderation tool: covert server-side content inspection. Every other layer survives, and membership enforcement gets stronger than plaintext. Moderation tooling assumes the operator is honestly enforcing workspace policy (it is the owner's own tool); the cryptography exists so that even a dishonest operator can never expand read access — a dishonest operator refusing to enforce policy is a denial-of-service problem, not a confidentiality one.
+The operator controls service availability. Clients verify the authority for any action that changes protected state.
 
-### Layer 1 — structural moderation (server-controlled, unchanged)
-- Workspace policy decides whether encrypted channels exist at all: `encrypted_channel_policy = disabled | require_moderator_membership | unrestricted` (per workspace, optionally per category).
-- Channel create/join permissions, invite controls, slowmode/rate limits, channel freeze/delete, workspace-level bans and account actions: all enforced server-side, no plaintext required.
+### Layer 1 — structural moderation
+- Preserve server limits, account restrictions, routing and infrastructure controls.
+- Authenticate guild policy, roles, bans and channel overrides independently before using them to authorize protected actions.
 
-### Layer 2 — membership moderation (policy + cryptography; stronger than plaintext)
-- Kick/ban/role-loss = Remove commit = cryptographic eviction: post-removal epochs are mathematically unreadable to the removed member. Even a colluding server has nothing to hand them; plaintext channels only ever offer the server's ongoing promise to keep saying no.
-- Enforcement is two-layer: policy acts at t=0 (server stops routing to/from the banned member); crypto lands at the next commit (epoch eviction).
-- Server-initiated removals: the server is an MLS external sender authorized to submit Remove proposals only; online member clients validate and auto-commit policy-consistent removals, so eviction does not wait for a moderator to be present. Safe by asymmetry: removals can only shrink read access; abuse of them is griefing the server could already do by dropping delivery. Clients hard-reject externally-proposed Adds — adds are where ghost members live.
-- Removal latency is bounded client-side: if a required Remove commit is not ordered within a bounded window, clients block sends in that group and surface a warning (fail closed against a stalling Delivery Service).
+### Layer 2 — membership moderation
+- A kick, ban or loss of read permission requires a member commit removing every affected leaf. Clients verify the underlying authorization before staging or accepting it.
+- An honest server can stop routing immediately. Cryptographic exclusion begins in the new epoch on each converged branch. Clients block known pending evictions and suspend on expiry of independent freshness evidence even when the server withholds proposals.
 
 ### Layer 3 — content moderation (member-based, visible)
 - Moderators who are members see plaintext like any member and can warn, delete, and kick. `require_moderator_membership` makes this a channel invariant: the mod-team role is present in every encrypted channel, visible in the member list, disclosed in the channel header.
@@ -242,7 +249,7 @@ Policy stance:
 
 ## Voice/Video E2EE Direction
 - SFrame over insertable streams; SFU (LiveKit) forwards opaque encrypted frames and cannot decrypt media.
-- Keys derived from the corresponding MLS group's `exporter_secret`; media epoch == MLS epoch.
+- Bind exporter use to the verified call group, active roster and accepted epoch. Review the native LiveKit bridge against the SFrame requirements before enabling calls.
 - Rekey on participant join/leave (membership commit) and periodic update commits.
 - Precedent: Discord's DAVE protocol ships MLS-keyed E2EE calls in this exact product category.
 - Webview verification matrix (Phase 5 gate): insertable-streams / `RTCRtpScriptTransform` support must be verified per target — WebView2 (Chromium; expected supported), WKWebView (macOS/iOS), WebKitGTK (Linux) — before media E2EE ships on that platform. Where a webview lacks support, the required fallback is a native WebRTC media path in the host layer; shipping unencrypted media is never the fallback.
@@ -259,12 +266,14 @@ Policy stance:
 - Dependency gate before implementation: `cargo audit` + `cargo vet` (or equivalent), pinned and hash-locked dependencies, license compatibility (MIT/Apache/BSD/ISC — OpenMLS is MIT), external audit status review.
 - ADR documents final selection and rejected alternatives with rationale (libsignal: AGPL-3.0 + infra coupling; vodozemac: group semantics, no membership authentication, no exporter, no PQ path; static per-device keys: no FS/PCS against an archive-holding adversary).
 - Client build integrity is part of the E2EE trust story: signed releases, reproducible builds as a goal, update-channel integrity (signed manifests, downgrade protection), binary transparency for client releases on the roadmap.
-- Code signing is necessary but not sufficient: it proves origin, not honesty. It converts per-user, per-load targeted substitution into an all-users release-pipeline compromise producing an auditable artifact; build machines and signing-key custody remain disclosed trust dependencies. Reproducible builds exist so third parties can verify signed binaries match public source; binary transparency is the endpoint.
+- Release signatures establish provenance. Verify package integrity and update freshness. A compromised signer can target a single recipient, so include reproducible builds and release transparency in the supply-chain review.
 
-## Key Transparency (roadmap, Phase 8)
-- Append-only, auditable log of the key directory (root keys, device certificates) with inclusion and consistency proofs; client-side auditing; out-of-band checkpoint distribution.
-- Converts "the server can lie silently" (serving different key sets to different users, suppressing rotations) into "the server can lie once and get caught." Precedent: WhatsApp Key Transparency, Apple Contact Key Verification.
-- Until KT ships, first contact is TOFU + pinning + safety-number verification, and the trust disclosures say so plainly.
+## Key transparency and first contact
+Use independently verified fingerprints or invitations while automatic
+identity discovery is unavailable. Require audited inclusion and consistency
+proofs with independent checkpoint comparison before enabling automatic trust.
+A log run entirely by the operator can present different histories to isolated
+clients. Phase 8 covers further transparency work and suite migration.
 
 ## Rollout Phases
 ### Phase 0: Design Lock
@@ -276,7 +285,9 @@ Exit criteria:
 ### Phase 1: Identity, Devices, KeyPackages
 - Root identity key generation; device certificates; platform keystore integration.
 - QR device pairing with encrypted key transfer; device add/remove flows with in-conversation surfacing.
-- KeyPackage pool upload/claim/replenish + last-resort semantics; rate limits and claim auditing.
+- KeyPackage pool upload/claim/replenish + ordered, one-time fallback semantics;
+  rate limits and claim auditing. Reusable last-resort behavior requires a
+  separately reviewed MLS extension.
 - Encryption settings panel (safety number, device list, rotate identity, backup enrollment). No key-export surface.
 - Local encrypted store foundation (SQLCipher-or-equivalent).
 Exit criteria:
@@ -308,11 +319,20 @@ Exit criteria:
 - SFU relays encrypted media only; decryption exclusively at endpoints; join/leave rekey verified.
 - Insertable-streams verification matrix complete (WebView2 / WKWebView / WebKitGTK); native media path exercised on any platform lacking webview support.
 
-### Phase 6: Guild Encrypted Channels
-- `channel_type = encrypted` with permissioned Add/Remove commit flows reconciling channel authorization to group membership.
-- Large-group performance work (tree operations at 10^3–10^4 leaves); capability gating; moderation-limits documentation.
+### Phase 5.5: Packaged Cross-Platform Clients
+- Ship locally bundled, installable clients for macOS, Windows, Linux, iOS and Android. All five targets are required.
+- Reuse the shared Rust E2EE core behind narrow typed adapters, with device-bound platform keystores, authenticated networking, encrypted local state, and no remotely loaded application code.
+- Native clients use bounded authenticated WSS events only as coalesced wake signals for immediate durable-mailbox drains; periodic mailbox reconciliation remains for missed events and offline recovery.
+- Calls remain disabled independently on any target until that target's Phase 5 media path and final packaged-client probes pass; messaging must never fall back to plaintext.
 Exit criteria:
-- Role-loss eviction tests pass within the reconciliation window; performance budget met at target channel size; encrypted channels fail closed on unsupported clients.
+- All five targets install and complete the packaged E2EE messaging smoke suite. Use CI and user testing, including simulators or emulators for mobile. Sign production packages before distribution.
+- Every shipping target passes asset-origin/navigation, IPC/FFI key-isolation, secure-storage, hostile-server, artifact-integrity, and upgrade/downgrade tests.
+
+### Phase 6: Guild Encrypted Channels
+Follow [6A–6G](PLAN_E2EE_HOSTILE_SERVER.md) for client qualification,
+verified identity, guild policy, membership, freshness and release tests. Keep existing
+limits while establishing these guarantees. Benchmark larger groups separately
+before proposing any increase.
 
 ### Phase 7: Hardening and GA
 - Fuzzing on MLS ingestion (envelope parsing, commit/state handling); commit-storm and KeyPackage-exhaustion load tests.
@@ -351,7 +371,7 @@ Cross-system:
    - Option A: accept MLS in-group non-repudiation (recommended; record in ADR).
    - Option B: pursue deniable-authentication variants (rejected complexity for v1).
 3. Message franking / verifiable abuse reports: v1.5 candidate — decide after Phase 3 telemetry on report volume.
-4. Guild encrypted channel size ceiling: initial hard cap (e.g. 1–5k leaves) vs. uncapped with perf gates.
+4. Keep 100 users and 200 leaves as hard limits. Larger groups require separate performance and security review.
 5. Web client future: permanent exclusion vs. an explicitly disclosed degraded tier. Realistic revisit paths: a Code-Verify-style build-integrity extension, or Isolated Web Apps / signed web bundles if they standardize beyond Chromium — both effectively reinvent packaged distribution, and browser key storage remains weaker than OS keystores. Any web tier would ship as disclosed-degraded; parity is off the table.
 6. Baseline suite: 0x0003 (X25519/ChaCha20-Poly1305, recommended for library maturity and performance) vs. 0x0006 (X448, larger margin, weaker ecosystem support).
 7. Read receipts / typing indicators in E2EE conversations: ship-at-all decision.
@@ -359,11 +379,17 @@ Cross-system:
 9. Automated moderation bots as visible members of encrypted channels: allow (workspace opt-in, disclosed in member list and channel header) vs. disallow (human moderators only). If allowed, define bot-hosting custody requirements (plaintext access must not co-reside with the message server).
 
 ## Immediate Next Slice
-- Write the ADR: OpenMLS + suite 0x0003 + agility plan, rejected alternatives with rationale, deniability acceptance, web exclusion (code-delivery rationale), packaged-client architecture (bundled assets, Rust-core crypto behind typed IPC, device-bound keys), mailbox retention model, backup policy.
-- Draft `docs/THREAT_MODEL.md` E2EE section updates from this document's threat model.
-- Define wire contracts for device/KeyPackage/group endpoints and `mls_*` gateway events before coding.
-- Engineering spike: OpenMLS 2-member group round trip (create, add, message, remove, external-commit recovery) in a Rust CLI harness against a fixture Delivery Service.
-- Engineering spike: verify insertable-streams / `RTCRtpScriptTransform` availability in WKWebView and WebKitGTK (early; informs the Phase 5 media path and whether a native WebRTC fallback is needed per platform).
+Start [6C](PLAN_E2EE_HOSTILE_SERVER.md#6c--verify-executable-code-and-device-state)
+with the [five platform probes](../docs/adr/0003-e2ee-roots-of-trust.md#platform-feasibility).
+Require CI and user testing everywhere. Assess peer attestation separately
+for each platform.
+The proposed witness quorum, recovery approvals and time limits remain
+under review. The 6A evaluator and 6B examples run only in tests.
+
+## Appendix: Revision Notes (v2.2)
+- Added Phase 5.5 to make production packaged clients an explicit prerequisite for guild-channel work instead of leaving launcher, platform storage, native-core integration, and artifact verification implicit.
+- On 2026-12-16 the maintainer made iOS a required target alongside macOS, Windows, Linux and Android.
+- Kept media capability fail-closed and independently gated per platform so packaging cannot introduce an unencrypted call fallback.
 
 ## Appendix: Revision Notes (v2.1)
 Clarified and added, from client-architecture review:
