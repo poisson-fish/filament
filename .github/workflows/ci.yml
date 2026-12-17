@@ -339,12 +339,24 @@ jobs:
       - name: Create noninteractive macOS disk image
         run: |
           mkdir -p target/debug/bundle/dmg
-          hdiutil create \
-            -volname Filament \
-            -srcfolder target/debug/bundle/macos/Filament.app \
-            -ov \
-            -format UDZO \
-            target/debug/bundle/dmg/Filament_${{ matrix.architecture }}.dmg
+          # Hosted macOS can briefly hold a disk-image resource. Retry only
+          # this error during creation, never a verification or launch failure.
+          for attempt in 1 2 3; do
+            if output="$(LC_ALL=C hdiutil create \
+              -volname Filament \
+              -srcfolder target/debug/bundle/macos/Filament.app \
+              -ov \
+              -format UDZO \
+              target/debug/bundle/dmg/Filament_${{ matrix.architecture }}.dmg 2>&1)"; then
+              echo "$output"
+              break
+            fi
+            echo "$output" >&2
+            if [[ "$output" != "hdiutil: create failed - Resource busy" || "$attempt" == 3 ]]; then
+              exit 1
+            fi
+            sleep "$((attempt * 2))"
+          done
 
       - name: Verify package contents and checksums
         run: >-

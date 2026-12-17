@@ -770,6 +770,7 @@ fn desktop_package_offline_launch_gate_is_bounded() {
         r#"mv -T -- "$APP_DIR" "$RUNNER_TEMP/Filament.AppDir""#,
         "Install and launch Debian package offline",
         "Launch AppImage offline",
+        r#""$output" != "hdiutil: create failed - Resource busy" || "$attempt" == 3"#,
         "Mount packaged disk image",
         "Launch packaged macOS app offline",
         "codesign --verify --deep --strict",
