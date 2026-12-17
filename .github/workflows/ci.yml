@@ -590,6 +590,8 @@ jobs:
             "emulator" \
             "system-images;android-$ANDROID_API_LEVEL;google_apis;x86_64" \
             "ndk;$ANDROID_NDK_VERSION"
+          test -x "$ANDROID_HOME/platform-tools/adb"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           NDK_HOME="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
           # Vendored OpenSSL uses cc-rs to locate ranlib. Modern NDKs ship
           # llvm-ranlib instead of the old target-prefixed binutils.
@@ -600,6 +602,16 @@ jobs:
             echo "RANLIB_aarch64_linux_android=$RANLIB"
             echo "RANLIB_x86_64_linux_android=$RANLIB"
           } >> "$GITHUB_ENV"
+
+      - name: Verify Android emulator prerequisites
+        shell: bash
+        run: |
+          test "$(command -v adb)" = "$ANDROID_HOME/platform-tools/adb"
+          adb version
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod 0660 /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -accel-check
 
       - name: Install locked application dependencies
         run: |
@@ -671,10 +683,11 @@ jobs:
         run: npm run android:build -- --target x86_64 --apk --debug --ci
 
       - name: Start pinned Android API 36 simulator
+        id: emulator
         shell: bash
         run: |
-          test -e /dev/kvm
-          sudo chmod 0666 /dev/kvm
+          df -h "$HOME"
+          adb start-server
           AVD_MANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
           printf 'no\n' | "$AVD_MANAGER" create avd \
             --force \
@@ -688,9 +701,16 @@ jobs:
             -no-boot-anim \
             -no-snapshot \
             -wipe-data \
-            -gpu swiftshader_indirect \
+            -gpu swiftshader \
             >"$RUNNER_TEMP/filament-android-emulator.log" 2>&1 &
-          timeout 120 adb -s emulator-5554 wait-for-device
+          EMULATOR_PID=$!
+          if ! timeout 120 adb -s emulator-5554 wait-for-device; then
+            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              echo "Android emulator exited before adb connected" >&2
+            fi
+            grep -Ei 'ERROR|FATAL|PANIC' "$RUNNER_TEMP/filament-android-emulator.log" | tail -c 2048 >&2 || true
+            exit 1
+          fi
           timeout 300 bash -eu -o pipefail <<'WAIT_FOR_BOOT'
           until test "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = "1"; do
             sleep 2
@@ -709,7 +729,10 @@ jobs:
             --package "$GITHUB_WORKSPACE/${APK_FILES[0]}" \
             --device emulator-5554 \
             --evidence "$GITHUB_WORKSPACE/target/package-evidence/android-aarch64/simulator-launch.json"
-          adb -s emulator-5554 emu kill
+
+      - name: Stop Android simulator
+        if: always() && steps.emulator.outcome == 'success'
+        run: adb -s emulator-5554 emu kill
 
       - name: Upload verified Android package artifacts
         uses: actions/upload-artifact@v4
