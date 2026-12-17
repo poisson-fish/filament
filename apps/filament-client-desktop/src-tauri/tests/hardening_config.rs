@@ -700,6 +700,9 @@ fn mobile_package_offline_launch_gate_is_bounded_and_redacted() {
         r"^lib/x86_64/[^/]+\.so$",
         "Start pinned Android API 36 simulator",
         "Install and launch Android package offline",
+        "::add-mask::$IOS_SMOKE_DEVICE",
+        r#"xcrun simctl boot "$IOS_SMOKE_DEVICE""#,
+        r#"xcrun simctl bootstatus "$IOS_SMOKE_DEVICE" -b"#,
         "Install and launch iOS package offline",
         "run smoke:mobile --",
         "simulator-launch.json",
@@ -749,6 +752,8 @@ fn desktop_package_offline_launch_gate_is_bounded() {
     let workflow = fs::read_to_string(root.join(".github/workflows/ci.yml"))
         .expect("CI workflow should exist");
     for required_desktop_smoke in [
+        r#"test ! -L "$APP_DIR""#,
+        r#"mv -T -- "$APP_DIR" "$RUNNER_TEMP/Filament.AppDir""#,
         "Install and launch Debian package offline",
         "Launch AppImage offline",
         "Mount packaged disk image",

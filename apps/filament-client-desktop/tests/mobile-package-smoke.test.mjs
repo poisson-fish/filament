@@ -162,30 +162,66 @@ test("rejects Android process replacement and crash output without echoing logs"
 
 test("records redacted iOS install restart and reinstall evidence", iosFixture, async () => {
   const options = await fixture("ios");
-  const alive = new Set([101, 102, 103]);
-  let finalPidChecks = 0;
+  const runner = iosRunner(options.packagePath);
+  const alive = new Set();
+  const events = [];
   const evidence = await runMobilePackageSmoke({
     platform: "ios",
     ...options,
     device: IOS_DEVICE,
     observationMs: 250,
-    commandRunner: iosRunner(options.packagePath),
-    delayRunner: async () => {},
-    processAlive: (pid) => {
-      if (pid === 103) {
-        finalPidChecks += 1;
-        if (finalPidChecks === 2) {
-          alive.delete(pid);
-        }
+    commandRunner: async (file, args) => {
+      const result = await runner(file, args);
+      if (args[1] === "launch") {
+        assert.equal(alive.size, 0);
+        alive.add(Number(result.stdout.split(": ")[1]));
+        events.push("launch");
+      } else if (args[1] === "terminate") {
+        assert.equal(alive.size, 1);
+        alive.clear();
+        events.push("terminate");
       }
-      return alive.has(pid);
+      return result;
     },
+    delayRunner: async () => {},
+    processAlive: (pid) => alive.has(pid),
   });
 
+  assert.deepEqual(events, ["launch", "terminate", "launch", "terminate", "launch", "terminate"]);
   assert.equal(evidence.platform, "ios");
   assert.equal(evidence.package, "Filament.app");
   assert.equal(evidence.uninstall_reinstall_launch, true);
   assert.doesNotMatch(JSON.stringify(evidence), /11111111/u);
+});
+
+test("rejects a stuck iOS process and redacts a launch timeout", iosFixture, async () => {
+  for (const timeout of [false, true]) {
+    const options = await fixture("ios");
+    const runner = iosRunner(options.packagePath);
+    let launches = 0;
+    await assert.rejects(
+      runMobilePackageSmoke({
+        ...options,
+        platform: "ios",
+        device: IOS_DEVICE,
+        observationMs: 250,
+        commandRunner: async (file, args) => {
+          if (args[1] === "launch") {
+            launches += 1;
+            if (timeout) throw Object.assign(new Error(IOS_DEVICE), { killed: true });
+          }
+          return runner(file, args);
+        },
+        delayRunner: async () => {},
+        processAlive: () => true,
+      }),
+      { message: timeout
+        ? "mobile smoke command failed during initial launch (timeout)"
+        : "iOS package did not terminate after observation" },
+    );
+    assert.equal(launches, 1);
+    await assert.rejects(readFile(options.evidencePath), { code: "ENOENT" });
+  }
 });
 
 test("rejects an iOS package that exits during observation", iosFixture, async () => {

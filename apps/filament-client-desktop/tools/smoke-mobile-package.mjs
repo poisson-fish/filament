@@ -118,11 +118,13 @@ async function runCommand(commandRunner, stage, file, args, { allowFailure = fal
       stdout: String(result?.stdout ?? ""),
       stderr: String(result?.stderr ?? ""),
     };
-  } catch {
+  } catch (error) {
     if (allowFailure) {
       return { stdout: "", stderr: "" };
     }
-    throw new Error(`mobile smoke command failed during ${stage}`);
+    // Never include device paths, identifiers or raw process output.
+    const cause = error?.killed ? "timeout" : "command error";
+    throw new Error(`mobile smoke command failed during ${stage} (${cause})`);
   }
 }
 
@@ -291,6 +293,7 @@ async function smokeAndroid({
 }
 
 async function observeIos({
+  stage,
   device,
   verifyInstalled,
   observationMs,
@@ -299,10 +302,9 @@ async function observeIos({
   processAlive,
 }) {
   await verifyInstalled();
-  const launched = await runCommand(commandRunner, "package launch", "xcrun", [
+  const launched = await runCommand(commandRunner, stage, "xcrun", [
     "simctl",
     "launch",
-    "--terminate-running-process",
     device,
     APP_IDENTIFIER,
   ]);
@@ -348,26 +350,28 @@ async function smokeIos({
       throw new Error("installed iOS app could not be matched to the build reference");
     }
   };
-  const observe = () => observeIos({
-    device: udid, verifyInstalled, observationMs, commandRunner, delayRunner, processAlive,
-  });
+  const observe = async (stage) => {
+    const pid = await observeIos({
+      stage, device: udid, verifyInstalled, observationMs, commandRunner, delayRunner, processAlive,
+    });
+    await simctl("package stop", ["terminate", udid, APP_IDENTIFIER]);
+    await delayRunner(250);
+    if (processAlive(pid)) {
+      throw new Error("iOS package did not terminate after observation");
+    }
+  };
 
   await simctl("simulator readiness", ["bootstatus", udid, "-b"]);
   await simctl("stale package removal", ["uninstall", udid, APP_IDENTIFIER], {
     allowFailure: true,
   });
   await simctl("package installation", ["install", udid, packagePath]);
-  await observe();
-  await observe();
+  await observe("initial launch");
+  await observe("restart");
 
   await simctl("package uninstall", ["uninstall", udid, APP_IDENTIFIER]);
   await simctl("package reinstallation", ["install", udid, packagePath]);
-  const finalPid = await observe();
-  await simctl("final package stop", ["terminate", udid, APP_IDENTIFIER]);
-  await delayRunner(250);
-  if (processAlive(finalPid)) {
-    throw new Error("iOS package did not terminate after the smoke run");
-  }
+  await observe("launch after reinstall");
 }
 
 export async function runMobilePackageSmoke({
