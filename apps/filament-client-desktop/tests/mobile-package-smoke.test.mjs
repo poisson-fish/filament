@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { prepareAndroid } from "../tools/prepare-android.mjs";
 import { runMobilePackageSmoke } from "../tools/smoke-mobile-package.mjs";
 
 // iOS bundles require POSIX executable bits. Windows cannot create those fixtures.
@@ -39,6 +40,36 @@ async function fixture(platform) {
     evidencePath: path.join(root, "evidence", `${platform}-launch.json`),
   };
 }
+
+test("Android prepares the host credential context exactly once before Tauri", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "filament-android-"));
+  temporaryRoots.push(root);
+  const file = path.join(root, "com/filament/desktop/MainActivity.kt");
+  await mkdir(path.dirname(file), { recursive: true });
+  const template = [
+    "package com.filament.desktop",
+    "class MainActivity : TauriActivity() {",
+    "  override fun onCreate(savedInstanceState: Bundle?) {",
+    "    enableEdgeToEdge()",
+    "    super.onCreate(savedInstanceState)",
+    "  }",
+    "}",
+  ].join("\r\n");
+  await writeFile(file, template);
+  await prepareAndroid(root);
+  await prepareAndroid(root);
+  const result = await readFile(file, "utf8");
+  assert.equal(result.split("initializeNdkContext").length, 2);
+  assert.ok(result.includes("Keyring.initializeNdkContext(applicationContext)\n    super.onCreate"));
+  const bridge = path.join(root, "io/crates/keyring/Keyring.kt");
+  const kotlin = await readFile(bridge, "utf8");
+  assert.ok(kotlin.includes('System.loadLibrary("filament_client_desktop_security")'));
+  assert.ok(kotlin.includes("external fun initializeNdkContext(context: Context)"));
+  await writeFile(bridge, "unexpected");
+  await assert.rejects(prepareAndroid(root), /unexpected Android credential bridge/u);
+  await writeFile(file, template.replace("super.onCreate", "start"));
+  await assert.rejects(prepareAndroid(root), /unexpected Tauri Android activity/u);
+});
 
 function androidRunner({ crash = false, processChanges = false } = {}) {
   let pidReads = 0;
@@ -158,6 +189,26 @@ test("rejects Android process replacement and crash output without echoing logs"
       return true;
     },
   );
+});
+
+test("a missing Android process reports only a redacted crash category", async () => {
+  const options = await fixture("android");
+  const runner = androidRunner();
+  await assert.rejects(runMobilePackageSmoke({
+    ...options,
+    platform: "android",
+    device: "emulator-5554",
+    observationMs: 250,
+    delayRunner: async () => {},
+    commandRunner: async (file, args) => {
+      if (args.includes("pidof")) throw new Error("private device data");
+      if (args.includes("crash")) {
+        return { stdout: "UnsatisfiedLinkError: private path" };
+      }
+      return runner(file, args);
+    },
+  }), { message: "Android native library or JNI method unavailable" });
+  await assert.rejects(readFile(options.evidencePath), { code: "ENOENT" });
 });
 
 test("records redacted iOS install restart and reinstall evidence", iosFixture, async () => {

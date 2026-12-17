@@ -204,21 +204,30 @@ async function observeAndroid({
   }
 
   await adb("package launch", ["shell", "am", "start", "-W", "-n", component]);
-  const initial = await adb("initial process inspection", [
-    "shell",
-    "pidof",
-    "-s",
-    APP_IDENTIFIER,
-  ]);
-  const initialPid = parseAndroidPid(initial.stdout);
+  const inspect = async (stage) => {
+    try {
+      const result = await adb(stage, ["shell", "pidof", "-s", APP_IDENTIFIER]);
+      return parseAndroidPid(result.stdout);
+    } catch (error) {
+      // A process that died during startup cannot pass PID verification.
+      // Report only fixed categories from the bounded crash buffer.
+      const crash = await adb("startup diagnosis", [
+        "logcat", "-b", "crash", "-d", "-t", "60", "-v", "brief",
+      ], { allowFailure: true });
+      if (/android context was not initialized|platform credential store is unavailable/iu.test(crash.stdout)) {
+        throw new Error("Android credential initialization failed");
+      }
+      if (/UnsatisfiedLinkError|No implementation found|dlopen failed/iu.test(crash.stdout)) {
+        throw new Error("Android native library or JNI method unavailable");
+      }
+      rejectMobileCrashLog(crash.stdout);
+      throw error;
+    }
+  };
+  const initialPid = await inspect("initial process inspection");
   await delayRunner(observationMs);
-  const observed = await adb("process observation", [
-    "shell",
-    "pidof",
-    "-s",
-    APP_IDENTIFIER,
-  ]);
-  if (parseAndroidPid(observed.stdout) !== initialPid) {
+  const observedPid = await inspect("process observation");
+  if (observedPid !== initialPid) {
     throw new Error("Android package restarted during observation");
   }
   const logs = await adb("bounded crash-log inspection", [

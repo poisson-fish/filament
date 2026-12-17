@@ -224,7 +224,11 @@ npm run ios:init -- --ci
 
 Android CI pins API 36, build-tools 36.0.0, NDK 27.2.12479018, Java 21, and
 the `aarch64-linux-android` Rust target. It regenerates the Tauri Android
-project from the locked CLI, verifies the API 33 minimum/API 36 target and
+project from the locked CLI. Use the npm scripts for initialization, development
+and builds. Their hooks install the [credential bridge](src-tauri/android/Keyring.kt)
+and pass the application context to the linked keyring store before Tauri
+starts. Unexpected activity templates fail the build. CI verifies the API 33
+minimum/API 36 target and
 cleartext-traffic denial, then builds and checksums `.apk` and `.aab` paths.
 Release signing credentials remain external to the repository.
 

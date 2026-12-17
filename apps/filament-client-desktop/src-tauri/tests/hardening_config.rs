@@ -666,6 +666,13 @@ fn mobile_package_offline_launch_gate_is_bounded_and_redacted() {
         serde_json::Value::String("node tools/smoke-mobile-package.mjs".to_owned())
     );
 
+    for hook in ["postandroid:init", "preandroid:dev", "preandroid:build"] {
+        assert_eq!(
+            package["scripts"][hook], "node tools/prepare-android.mjs",
+            "{hook} must prepare the Android credential context"
+        );
+    }
+
     let smoke = fs::read_to_string(desktop_root.join("tools/smoke-mobile-package.mjs"))
         .expect("mobile package smoke verifier should exist");
     for required_control in [
