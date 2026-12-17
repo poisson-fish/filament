@@ -7,6 +7,15 @@
 
 ---
 
+## Next work — 2026-12-16
+
+Use the [hostile-server implementation plan](PLAN_E2EE_HOSTILE_SERVER.md)
+for the remaining Phase 6 work. The local 6A evaluator and tests are in place.
+Next, review the [6B trust decisions](PLAN_E2EE_HOSTILE_SERVER.md#6b--establish-the-roots-of-trust).
+The dated implementation notes below describe the current server-led
+reconciliation path. Production use requires independent client verification
+of running code, authority, membership and freshness.
+
 ## Implementation Status — 2026-07-30
 
 The repository is currently implementing **Phase 6 guild encrypted channels**.
@@ -1471,7 +1480,39 @@ offline recovery, missed events, and reconciliation.
 
 ### Goal
 
-Add `channel_type = encrypted` for guild channels with permissioned Add/Remove commit flows that reconcile channel authorization to MLS group membership. Large-group performance work for 10³–10⁴ leaves.
+Bind each encrypted channel to authenticated read policy and a distinct MLS
+group. Verify authority in the native client before protected operations.
+Follow [6A–6G](PLAN_E2EE_HOSTILE_SERVER.md) before large-group optimization.
+
+### Phase 6A — Local permission fixtures
+
+The [evaluator](../crates/filament-core/src/encrypted_channel.rs) compiles
+only in core tests. It assumes a complete authenticated guild snapshot.
+It combines base grants, applies everyone, role and member overrides in
+order, and gives a deny priority over a conflicting allow among roles, as
+in the server and v26 SQL. It checks delegation against the actor's prior
+rank and permissions, including channel grants unlocked by a new role.
+
+The [tests](../crates/filament-core/src/encrypted_channel/tests.rs) distinguish
+eligible devices awaiting approval from explicitly admitted devices awaiting
+an Add. Only authorized leaves already present count toward the two-user
+minimum and required moderator membership. Pending roster changes block sends
+in the affected channel. Conflicting requirements never cancel an eviction.
+Fixtures cover up to 64 channels and 100 members with the existing per-group,
+device, role and override limits. These bounds apply only to local tests.
+
+The server-led path below still uses `CreateMessage` for its audience.
+No endpoint, gateway event, permission mask, DM rule or client capability
+changed. Authentication of the snapshot and enforcement in MLS remain
+work for 6B–6F.
+
+**Local verification on 2026-12-16.** The locked workspace run passed 923
+tests and ignored three benchmark snapshots. Both PostgreSQL E2EE suites ran
+against an isolated PostgreSQL 16 instance. Formatting, Clippy, `cargo vet`,
+web gateway and permission fixtures, and package policy tests passed.
+`cargo audit` reported 41 vulnerabilities in the unchanged lockfile and
+`cargo deny` failed its advisory check. The security gate remains open.
+This run provides no installed-package or downgrade evidence for any target.
 
 ### Implemented Increments — Confidentiality Boundary and Atomic Bootstrap
 
@@ -1601,14 +1642,13 @@ large-group readiness.
    - Entire channel is one mode — no per-message crypto toggles, no mixed channels
    - `encrypted_channel_policy = disabled | require_moderator_membership | unrestricted` (per workspace, optionally per category)
    - Default guild behavior remains plaintext for full moderation/search viability
-   - Open Decision 4: hard cap at 5,000 leaves initially (or perf-gated uncapped — lock in Phase 0 ADR)
+   - Retain the current limits of 100 users and 200 leaves. Larger benchmarks confer no permission to raise them.
 
 2. **Authorization-to-membership reconciliation**:
-   - Joining a channel = Add proposal committed by an authorized member/admin device per channel permissions
-   - Leave/kick/role-loss = Remove commit
-   - Permission changes reconcile to commits promptly (bounded reconciliation window, monitored)
-   - Server enforces WHO MAY PROPOSE (policy); clients enforce WHAT IS CRYPTOGRAPHICALLY VALID (signatures, epoch state) — both must pass
-   - Reconciliation background task: monitors permission changes, triggers proposal generation
+   - Require verified admission of each certified device and an authenticated read grant.
+   - Evict all affected leaves on read loss. Enforce write loss at recipients without evicting readers.
+   - Verify proposer, authorizer, committer, resulting roster and applicable policy independently on each client.
+   - Keep server-side checks, transactional guards and deadline monitoring. Suspend protected sends on unresolved eviction or expired freshness.
 
 3. **Large-group performance**:
    - Tree operations benchmarked at 10³–10⁴ leaves
@@ -1617,11 +1657,11 @@ large-group readiness.
    - Memory usage bounded at scale
 
 4. **Moderation in encrypted channels** (§"Moderation, Abuse, and Reporting"):
-   - Layer 1 (structural): workspace policy, channel permissions, slowmode, freeze — unchanged, server-side
-   - Layer 2 (membership): kick/ban/role-loss = Remove commit = cryptographic eviction
+   - Retain server limits and routing restrictions. Authenticate guild policy, role hierarchy and channel permissions on clients.
+   - Require cryptographic eviction for a kick, ban or loss of read permission.
    - Layer 3 (content): moderators who are members see plaintext; `require_moderator_membership` makes this a channel invariant
-   - Server-initiated removal: external sender proposes Remove; online clients validate and auto-commit
-   - Removal latency bounded: if required Remove commit not ordered within bounded window, clients block sends and surface warning
+   - A server Remove proposal requires independent evidence of authorization before any member stages a commit.
+   - Block known pending removals immediately. Test withheld proposals against the independent freshness deadline.
 
 5. **Capability gating for guild channels**:
    - Encrypted channel requires every participant to have at least one MLS-capable device
@@ -1629,11 +1669,11 @@ large-group readiness.
    - Encrypted channels fail closed on unsupported clients
 
 6. **Tests**:
-   - Role-loss eviction: user loses role, Remove commit processed within reconciliation window, post-removal epochs unreadable
+   - Test cryptographic exclusion using retained pre-eviction state and all later ciphertext. Test write-only restrictions separately.
    - Performance: tree operations at 1k and 5k leaves, commit latency within budget
    - Capability gating: web-only user blocked from joining encrypted channel with typed error
    - Moderation: moderator member can read; non-member moderator cannot read (if `require_moderator_membership`)
-   - Server-initiated Remove: server proposes removal, clients validate and commit; Add proposal from server hard-rejected
+   - Reject server-only removals and external Adds. Require the exact authorized delta on every commit path.
    - Reconciliation: permission change triggers proposal within bounded window
    - Fail-closed: unsupported client attempts to access encrypted channel → typed error, no plaintext fallback
 
@@ -1642,7 +1682,9 @@ large-group readiness.
 - [x] Role-loss eviction tests pass within the reconciliation window
 - [ ] Performance budget met at target channel size (1k–5k leaves)
 - [ ] Encrypted channels fail closed on unsupported clients
-- [ ] Moderation model verified (member-moderator reads, non-member doesn't, server Remove works, server Add rejected)
+- [ ] Verified read, write and moderation rules apply to bootstrap, admission, ordinary commits and recovery
+- [ ] Unilateral server changes fail closed, including removals without independent authority
+- [ ] Retained-state eviction, multi-device reconciliation and withheld-revocation tests pass
 - [ ] Reconciliation window enforced and tested
 - [ ] All quality gates pass
 
@@ -1714,6 +1756,8 @@ Fuzz the MLS ingestion paths, load-test commit storms and KeyPackage exhaustion,
 
 ### Exit Criteria
 
+- [ ] Installed client integrity, authenticated governance, freshness and migration gates pass for each shipping target
+- [ ] Call-specific gates pass or protected calls remain unavailable on that target
 - [ ] External security review signoff
 - [ ] Operational runbooks complete
 - [ ] Fuzz targets run clean for minimum duration
@@ -1801,7 +1845,10 @@ Phase 0 (Design Lock)
                                           └→ Phase 8 (Key Transparency and PQ)
 ```
 
-Each phase strictly depends on the previous. No phase may begin until the prior phase's commit has landed and quality gates have passed.
+The diagram records the original sequence. The maintainer deferred device-only
+Phase 5.5 evidence while Phase 6 development proceeds. The [release gates](PLAN_E2EE_HOSTILE_SERVER.md#6g--gate-calls-migration-and-release)
+still apply. Bring forward independent directory verification before automatic
+identity discovery. Keep later transparency work and PQ migration in Phase 8.
 
 ---
 

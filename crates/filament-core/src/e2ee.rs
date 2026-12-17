@@ -85,6 +85,7 @@ impl<'de> Deserialize<'de> for ConversationId {
 /// Like [`crate::UserId`], this is a ULID newtype. Device IDs are generated
 /// on-device and embedded in device certificates signed by the user's root
 /// identity key.
+#[cfg_attr(test, derive(PartialOrd, Ord))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DeviceId(Ulid);
 

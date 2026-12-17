@@ -2,6 +2,10 @@
 
 pub mod e2ee;
 
+// Fixture-only until trust anchors and authenticated policy replay are reviewed.
+#[cfg(test)]
+mod encrypted_channel;
+
 pub use e2ee::{
     CiphersuiteId, ConversationCrypto, ConversationId, DeviceCertificate, DeviceId, EpochTag,
     GroupId, ProposalId, MAX_DEVICE_SIGNATURE_PUBKEY_BYTES, MAX_ROOT_KEY_SIGNATURE_BYTES,
@@ -96,6 +100,7 @@ const MAX_MARKDOWN_CODE_BLOCKS: usize = 64;
 const MAX_MARKDOWN_CODE_BLOCK_CHARS: usize = 16_384;
 const MAX_MARKDOWN_CODE_LANGUAGE_CHARS: usize = 32;
 
+#[cfg_attr(test, derive(PartialOrd, Ord))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct UserId(Ulid);
 

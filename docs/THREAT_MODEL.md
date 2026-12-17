@@ -81,6 +81,14 @@ E2EE abuse cases (`PLAN_E2EE.md`):
 - Ghost users and ghost devices:
   - adversary mutates directory or membership data to add silent readers or inject devices.
   - mitigation contract: membership changes are member-signed MLS proposals/commits verified at every client; device lists are root-key-certified and the server never holds root keys; the server's external-sender role is restricted to `Remove` proposals; clients hard-reject externally proposed `Add`s.
+- An operator can misrepresent who may read or write in a guild channel.
+  - The operator could present a posting grant as read authority, inject a
+    sibling device or omit a revocation. A reader could submit an unauthorized post.
+  - [Phase 6A fixtures](../plans/PLAN_E2EE_HOSTILE_SERVER.md#6a--separate-reading-writing-and-admission)
+    require separate read, write and device checks and suspend sends while
+    unauthorized leaves remain. They assume complete authenticated inputs.
+    Live clients still need independent policy verification, freshness checks
+    and enforcement at each MLS transition and message receipt.
 - Delivery withholding and reordering:
   - adversary drops, delays, reorders, or selectively delivers ciphertext.
   - mitigation contract: detectable, not preventable — MLS epoch + per-sender generation counters drive a "messages may be missing" indicator; stalled Remove commits trigger a bounded-latency fail-closed send block. Documented residual risk.

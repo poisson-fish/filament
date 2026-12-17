@@ -287,6 +287,11 @@ split is maintained in `plans/PLAN_E2EE_IMPL.md`.
 - Keys are device-bound, never account-bound: valid account credentials in a non-E2EE-capable client (e.g. a browser session) confer no decryption capability; only paired, certified devices decrypt.
 
 ### Moderation Contract (E2EE)
+- [Phase 6A](../plans/PLAN_E2EE_HOSTILE_SERVER.md#6a--separate-reading-writing-and-admission)
+  tests guild read eligibility separately from posting and device admission.
+  A read grant alone cannot authorize a Welcome. Losing write access alone
+  preserves admitted readers. These rules run only in Rust fixtures. Live
+  guild provisioning and reconciliation still use the server's posting check.
 - The server is registered as an MLS external sender authorized to propose `Remove` only; clients hard-reject externally proposed `Add`s. The server can shrink a group's read audience, never grow it.
 - Group DMs pin exactly one Delivery Service Ed25519 public key in the MLS
   `ExternalSenders` Group Context extension at index zero. Proposal routing
