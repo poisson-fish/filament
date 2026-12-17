@@ -7,7 +7,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { measureInstallation } from "./verify-package.mjs";
+import { measureInstallation, measureInstallerReference } from "./verify-package.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -66,7 +66,7 @@ function parseArguments(argv) {
     options[flag] = value;
   }
 
-  const allowed = new Set(["--platform", "--executable", "--reference", "--evidence", "--observation-ms"]);
+  const allowed = new Set(["--platform", "--executable", "--reference", "--installer", "--evidence", "--observation-ms"]);
   for (const flag of Object.keys(options)) {
     if (!allowed.has(flag)) {
       throw new Error(`unknown argument: ${flag}`);
@@ -98,6 +98,7 @@ function parseArguments(argv) {
     platform: options["--platform"],
     executable: path.resolve(options["--executable"]),
     reference: path.resolve(options["--reference"]),
+    installer: options["--installer"],
     evidencePath: path.resolve(options["--evidence"]),
     observationMs,
   };
@@ -137,7 +138,7 @@ async function validateExecutable(executable) {
   return canonical;
 }
 
-async function installationProbe(platform, executable, reference) {
+async function installationProbe(platform, executable, reference, installer) {
   let installed = executable;
   if (platform === "macos") {
     installed = path.resolve(executable, "../../..");
@@ -153,7 +154,9 @@ async function installationProbe(platform, executable, reference) {
   if (source.dev === target.dev && source.ino === target.ino) {
     throw new Error("desktop smoke requires a separate build reference");
   }
-  const expected = await measureInstallation(platform, reference);
+  const expected = installer === undefined
+    ? await measureInstallation(platform, reference)
+    : await measureInstallerReference(platform, installer, reference);
   return async () => {
     if ((await measureInstallation(platform, installed)) !== expected) {
       throw new Error("installed desktop package differs from the build reference");
@@ -200,9 +203,10 @@ async function unixSocketCount(processGroupId) {
 }
 
 const WINDOWS_SOCKET_QUERY = String.raw`
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = 'Stop'
 $rootPid = [int]$env:FILAMENT_SMOKE_ROOT_PID
-$processes = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId
+$processes = Get-CimInstance -Query 'SELECT ProcessId, ParentProcessId FROM Win32_Process'
+if ($rootPid -le 0 -or $rootPid -notin $processes.ProcessId) { exit 2 }
 $ids = [System.Collections.Generic.HashSet[int]]::new()
 [void]$ids.Add($rootPid)
 do {
@@ -213,17 +217,30 @@ do {
     }
   }
 } while ($changed)
-$count = @(
-  Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue |
-    Where-Object { $ids.Contains([int]$_.OwningProcess) }
-).Count
+# MSFT_NetTCPConnection state 5 is Established. Query CIM directly so an
+# unavailable provider fails the probe and an empty result is unambiguous.
+$connections = Get-CimInstance -Namespace root/StandardCimv2 -Query 'SELECT OwningProcess FROM MSFT_NetTCPConnection WHERE State = 5'
+$count = 0
+foreach ($connection in $connections) {
+  if ($null -eq $connection.OwningProcess) { exit 3 }
+  if ($ids.Contains([int]$connection.OwningProcess)) { $count++ }
+}
 Write-Output $count
 `;
 
+export function parseWindowsSocketCount(output) {
+  const value = output.trim();
+  if (!/^(?:0|[1-9][0-9]{0,9})$/u.test(value)) {
+    throw new Error("invalid socket count");
+  }
+  return Number(value);
+}
+
 async function windowsSocketCount(rootPid) {
+  let result;
   try {
-    const { stdout } = await execFileAsync(
-      "powershell.exe",
+    const query = execFileAsync(
+      "pwsh.exe",
       ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_SOCKET_QUERY],
       {
         encoding: "utf8",
@@ -236,14 +253,14 @@ async function windowsSocketCount(rootPid) {
         windowsHide: true,
       },
     );
-    const count = Number.parseInt(stdout.trim(), 10);
-    if (!Number.isSafeInteger(count) || count < 0) {
-      throw new Error("invalid socket count");
-    }
-    return count;
-  } catch {
-    throw new Error("desktop smoke network inspection failed");
+    // The inspector never reads input. Close the pipe before awaiting exit.
+    query.child.stdin.end();
+    result = await query;
+  } catch (error) {
+    const cause = error.killed ? "timeout" : "process or provider unavailable";
+    throw new Error(`desktop smoke network inspection failed (${cause})`);
   }
+  return parseWindowsSocketCount(result.stdout);
 }
 
 async function socketCount(platform, rootPid) {
@@ -286,6 +303,7 @@ export async function runDesktopPackageSmoke({
   platform,
   executable,
   reference,
+  installer,
   evidencePath,
   observationMs = 8_000,
   executableArgs = [],
@@ -305,7 +323,7 @@ export async function runDesktopPackageSmoke({
   const requestedExecutable = path.resolve(executable);
   const canonicalEvidencePath = path.resolve(evidencePath);
   const canonicalExecutable = await validateExecutable(requestedExecutable);
-  const compare = await installationProbe(platform, canonicalExecutable, reference);
+  const compare = await installationProbe(platform, canonicalExecutable, reference, installer);
   const digest = await compare();
 
   const stdout = { bytes: 0, exceeded: false };

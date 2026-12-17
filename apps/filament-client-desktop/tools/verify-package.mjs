@@ -153,16 +153,57 @@ async function regularFiles(root, { includeDirectories = false } = {}) {
   return includeDirectories ? { files, directories } : files;
 }
 
-async function sha256File(filename, expectedBytes) {
+// Tauri CLI 2.11.4 patches the first bundle marker for each installer and
+// restores the original build output afterward (tauri-bundler/src/bundle.rs).
+// Apply that exact transformation to the reference hash only. Always hash
+// installed bytes verbatim. Keep enough overlap for a split marker.
+const BUNDLE_TOKEN = Buffer.from("__TAURI_BUNDLE_TYPE_VAR_UNK");
+
+async function sha256File(filename, expectedBytes, marker = undefined) {
   const digest = createHash("sha256");
   let bytes = 0;
+  let pending = Buffer.alloc(0);
+  let searching = marker !== undefined;
   for await (const chunk of createReadStream(filename)) {
     bytes += chunk.length;
     if (bytes > expectedBytes) fail("file grew during measurement");
-    digest.update(chunk);
+    if (!searching) {
+      digest.update(chunk);
+      continue;
+    }
+    const data = Buffer.concat([pending, chunk]);
+    const index = data.indexOf(BUNDLE_TOKEN);
+    if (index === -1) {
+      const boundary = Math.max(0, data.length - BUNDLE_TOKEN.length + 1);
+      digest.update(data.subarray(0, boundary));
+      pending = data.subarray(boundary);
+    } else {
+      digest.update(data.subarray(0, index));
+      digest.update(marker);
+      digest.update(data.subarray(index + BUNDLE_TOKEN.length));
+      searching = false;
+    }
   }
   if (bytes !== expectedBytes) fail("file shrank during measurement");
+  // If the linker omitted the marker Tauri leaves the entire host unchanged.
+  if (searching) digest.update(pending);
   return digest.digest("hex");
+}
+
+export async function measureInstallerReference(platform, format, reference) {
+  let marker;
+  if (platform === "linux" && format === "deb") {
+    marker = "__TAURI_BUNDLE_TYPE_VAR_DEB";
+  } else if (platform === "windows" && format === "msi") {
+    marker = "__TAURI_BUNDLE_TYPE_VAR_MSI";
+  } else {
+    fail("unexpected installer reference format");
+  }
+  const info = await lstat(reference);
+  if (!info.isFile() || info.size < MIN_ARTIFACT_BYTES || info.size > MAX_ARTIFACT_BYTES) {
+    fail("installer reference is outside the hard limit");
+  }
+  return sha256File(reference, info.size, marker);
 }
 
 function validateLocalAssetReference(value, field) {

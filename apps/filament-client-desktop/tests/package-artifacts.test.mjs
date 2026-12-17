@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { verifyPackage } from "../tools/verify-package.mjs";
+import { measureInstallation, measureInstallerReference, verifyPackage } from "../tools/verify-package.mjs";
 
 // iOS bundles require POSIX executable bits. Windows cannot create those fixtures.
 const iosFixture = { skip: process.platform === "win32" && "requires POSIX file modes" };
@@ -35,6 +35,30 @@ async function fixture() {
     checksumsPath: path.join(root, "evidence", "SHA256SUMS"),
   };
 }
+
+test("compares installed hosts to the precise Tauri installer marker and no other edits", async () => {
+  const { root } = await fixture();
+  const reference = path.join(root, "build");
+  const installed = path.join(root, "installed");
+  // Split the first marker across the default 64 KiB read boundary.
+  const prefix = "x".repeat(65530);
+  const suffix = "__TAURI_BUNDLE_TYPE_VAR_UNK";
+  const host = (kind) => prefix + "__TAURI_BUNDLE_TYPE_VAR_" + kind + suffix;
+  await writeFile(reference, host("UNK"));
+  for (const [platform, format] of [["linux", "deb"], ["windows", "msi"]]) {
+    const expected = await measureInstallerReference(platform, format, reference);
+    await writeFile(installed, host(format.toUpperCase()));
+    assert.equal(await measureInstallation(platform, installed), expected);
+    assert.notEqual(await measureInstallation(platform, reference), expected);
+    await writeFile(installed, host(format.toUpperCase()) + "!");
+    assert.notEqual(await measureInstallation(platform, installed), expected);
+  }
+  assert.equal(await readFile(reference, "utf8"), host("UNK"));
+  await assert.rejects(measureInstallerReference("linux", "msi", reference), /unexpected installer/u);
+  await writeFile(reference, "unmodified executable");
+  assert.equal(await measureInstallerReference("linux", "deb", reference),
+    await measureInstallation("linux", reference));
+});
 
 test("accepts exact Linux formats and emits deterministic evidence", async () => {
   const options = await fixture();

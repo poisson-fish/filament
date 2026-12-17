@@ -135,6 +135,7 @@ struct DesktopSecurity {
 
 #[derive(Debug, Deserialize)]
 struct DesktopBundle {
+    icon: Vec<String>,
     #[serde(rename = "createUpdaterArtifacts")]
     create_updater_artifacts: bool,
     android: AndroidBundle,
@@ -425,6 +426,12 @@ fn tauri_config_enforces_hardening_controls() {
     assert_eq!(config.app.security.csp, DESKTOP_CSP);
     assert!(!csp_has_forbidden_tokens(&config.app.security.csp));
     assert!(!config.bundle.create_updater_artifacts);
+    let appimage_icon = "icons/128x128.png";
+    assert!(config.bundle.icon.iter().any(|icon| icon == appimage_icon));
+    let png = fs::read(tauri_root.join(appimage_icon)).expect("AppImage icon must be present");
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(&png[16..20], &128_u32.to_be_bytes());
+    assert_eq!(&png[20..24], &128_u32.to_be_bytes());
     assert_eq!(config.bundle.android.min_sdk_version, 33);
     assert_eq!(config.bundle.ios.minimum_system_version, "17.0");
     assert_eq!(
@@ -599,6 +606,13 @@ fn packaged_artifact_gates_cover_the_reviewed_initial_matrix() {
     assert!(gate.contains("toJSON(needs.*.result)"));
     assert!(gate.contains("length == 6 and all(.[]; . == \"success\")"));
     assert!(gate.contains("      - changes\n"));
+    for platform in ["linux", "macos", "windows"] {
+        let (_, rest) = platform_jobs
+            .split_once(&format!("\n  packaged-client-{platform}:\n"))
+            .unwrap();
+        let (job, _) = rest.split_once("\n  packaged-client-").unwrap();
+        assert!(job.contains("cargo test --locked -p filament-client-desktop-security --lib"));
+    }
     for platform in ["linux", "macos", "windows", "android", "ios"] {
         assert!(platform_jobs.contains(&format!("\n  packaged-client-{platform}:\n")));
         assert!(gate.contains(&format!("      - packaged-client-{platform}\n")));
@@ -677,6 +691,9 @@ fn mobile_package_offline_launch_gate_is_bounded_and_redacted() {
     for required_mobile_smoke in [
         "system-images;android-$ANDROID_API_LEVEL;google_apis;x86_64",
         "x86_64-linux-android",
+        "$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ranlib",
+        "RANLIB_aarch64_linux_android=$RANLIB",
+        "RANLIB_x86_64_linux_android=$RANLIB",
         r#"mkdir -p "$STAGE_ROOT/apk" "$STAGE_ROOT/bundle""#,
         r#"--package "$GITHUB_WORKSPACE/${APK_FILES[0]}""#,
         r#"--package "$GITHUB_WORKSPACE/$APP_PATH""#,
@@ -739,6 +756,8 @@ fn desktop_package_offline_launch_gate_is_bounded() {
         "Install Windows package",
         "Launch installed Windows app offline",
         "run smoke:desktop --",
+        "--installer deb",
+        "--installer msi",
         "deb-launch.json",
         "appimage-launch.json",
         "dmg-launch.json",

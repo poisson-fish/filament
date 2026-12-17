@@ -13,7 +13,7 @@ assume verified inputs. Live clients still lack these guarantees.
 
 | Threat | Proposed response | Remaining exposure |
 | --- | --- | --- |
-| Targeted signed build or copied device verdict | Verify local execution on all five targets. Enforce the pinned peer policy and reject downgrade | Verifiers can correlate attempts. Devices can be compromised after admission |
+| Targeted signed build or copied device verdict | Require signed distribution, CI and user testing across all five targets. Reject downgrade of any adopted peer policy | A compromised signer or endpoint can defeat these checks |
 | Forged founder or owner reset | Verify genesis independently and require signed succession or a preauthorized recovery policy | If recovery is unavailable a new guild may be necessary |
 | Trustee collusion or duplicate approvals | Require two distinct preauthorized roots from three, a separate successor and fresh consensus on the exact change | Two trustees with a willing successor could seize governance. Recovery cannot reconstruct old keys |
 | Operator hides a ban or replays evidence | Publish directly to independent witnesses. Stop by the [action deadline](adr/0003-e2ee-roots-of-trust.md#maximum-age-at-use) or immediately on known loss | An isolated sender can act until expiry. Uncommitted intent has no global deadline |
@@ -23,9 +23,10 @@ assume verified inputs. Live clients still lack these guarantees.
 
 The [package probes](../plans/PLAN_E2EE_HOSTILE_SERVER.md#6c--verify-executable-code-and-device-state)
 detect changed installed bytes at two observation points. A compromised
-build or runner can substitute both copies. Changes between samples,
-injected code, system webviews and loaded libraries need independent
-platform enforcement. An ad hoc resource seal establishes no publisher identity.
+build or runner can substitute both copies. CI and user testing cannot detect
+every change between samples, injected code or compromised webviews and
+libraries. Simulators can miss hardware-specific key storage behavior.
+An ad hoc resource seal establishes no publisher identity.
 
 An empty server directory cannot cause an established client to republish.
 A retained version 3 platform binding detects an older root sequence and a

@@ -238,6 +238,7 @@ jobs:
           test -x "$INSTALLED_EXECUTABLE"
           dbus-run-session -- xvfb-run -a npm --prefix apps/filament-client-desktop run smoke:desktop -- \
             --platform linux \
+            --installer deb \
             --executable "$INSTALLED_EXECUTABLE" \
             --reference "$GITHUB_WORKSPACE/target/debug/filament" \
             --evidence "$GITHUB_WORKSPACE/target/package-evidence/linux-x86_64/deb-launch.json"
@@ -256,6 +257,9 @@ jobs:
             --executable "$RUNNER_TEMP/Filament.AppImage" \
             --reference "${APPIMAGE_FILES[0]}" \
             --evidence "$GITHUB_WORKSPACE/target/package-evidence/linux-x86_64/appimage-launch.json"
+
+      - name: Test native device eligibility and rotation recovery
+        run: cargo test --locked -p filament-client-desktop-security --lib
 
       - name: Upload verified Linux smoke artifacts
         uses: actions/upload-artifact@v4
@@ -376,6 +380,9 @@ jobs:
         if: always()
         run: hdiutil detach "$RUNNER_TEMP/filament-dmg" || true
 
+      - name: Test native device eligibility and rotation recovery
+        run: cargo test --locked -p filament-client-desktop-security --lib
+
       - name: Upload verified macOS smoke artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -491,6 +498,7 @@ jobs:
         run: >-
           npm --prefix apps/filament-client-desktop run smoke:desktop --
           --platform windows
+          --installer msi
           --executable "$env:FILAMENT_INSTALLED_EXECUTABLE"
           --reference "$env:GITHUB_WORKSPACE\target\debug\filament.exe"
           --evidence "$env:GITHUB_WORKSPACE\target\package-evidence\windows-x86_64\msi-launch.json"
@@ -506,6 +514,9 @@ jobs:
           if ($uninstaller.ExitCode -ne 0) {
             throw "MSI uninstall failed"
           }
+
+      - name: Test native device eligibility and rotation recovery
+        run: cargo test --locked -p filament-client-desktop-security --lib
 
       - name: Upload verified Windows smoke artifact
         uses: actions/upload-artifact@v4
@@ -569,8 +580,16 @@ jobs:
             "emulator" \
             "system-images;android-$ANDROID_API_LEVEL;google_apis;x86_64" \
             "ndk;$ANDROID_NDK_VERSION"
-          test -d "$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+          NDK_HOME="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
+          # Vendored OpenSSL uses cc-rs to locate ranlib. Modern NDKs ship
+          # llvm-ranlib instead of the old target-prefixed binutils.
+          RANLIB="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ranlib"
+          test -x "$RANLIB"
+          {
+            echo "NDK_HOME=$NDK_HOME"
+            echo "RANLIB_aarch64_linux_android=$RANLIB"
+            echo "RANLIB_x86_64_linux_android=$RANLIB"
+          } >> "$GITHUB_ENV"
 
       - name: Install locked application dependencies
         run: |

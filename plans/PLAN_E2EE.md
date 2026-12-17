@@ -35,7 +35,7 @@ Design principles:
 The [implementation log](PLAN_E2EE_IMPL.md) tracks the OpenMLS core, packaged
 client work and Phase 6 encrypted channels. Plaintext remains the production
 messaging path. The [hostile-server plan](PLAN_E2EE_HOSTILE_SERVER.md) sets
-out the proposed work for independent executable verification, authenticated
+out the proposed work for client qualification, authenticated
 state and client-enforced permissions. Its release gates remain open.
 
 ## Threat Model
@@ -49,7 +49,7 @@ state and client-enforced permissions. Its release gates remain open.
 - Server cannot decrypt content for E2EE conversations.
 - Protect previous traffic by deleting spent message keys. Account separately for retained history, backups and skipped keys.
 - Recover from one-time theft of MLS state through authenticated updates with fresh entropy. Treat compromised signing keys and persistent endpoint access separately.
-- Require independently verified execution integrity before unlocking protected client state.
+- Qualify each packaged client through CI and user testing. Check device credentials before unlocking protected state.
 - Require clients to verify membership changes against prior authenticated authority, current device eligibility and the complete resulting roster. A Delivery Service signature alone grants no membership authority.
 - Encryption-state integrity: encrypted badges derive only from successful local cryptographic verification, never from server-supplied fields.
 - Use per-sender generation gaps to warn of possible message loss. A withheld tail may leave no local evidence.
@@ -131,7 +131,7 @@ The unified SolidJS frontend is retained across web, desktop, and mobile. E2EE c
 - Device-bound keys:
   - decryption capability follows paired, certified devices — never account credentials. Account login in a non-capable client (e.g. the web app) confers nothing.
 - Update integrity:
-  - Require signed update metadata, rollback protection, independent verification of installed code and evidence covering the running host and bundled assets. Keep protected capabilities locked when the required evidence is unavailable.
+  - Require signed update metadata, rollback protection and package integrity checks covering the bundled assets. Block updates if any required check fails.
 
 ## Key Management UX (Profile / Client Settings)
 - `Encryption` settings panel:
@@ -266,7 +266,7 @@ Policy stance:
 - Dependency gate before implementation: `cargo audit` + `cargo vet` (or equivalent), pinned and hash-locked dependencies, license compatibility (MIT/Apache/BSD/ISC — OpenMLS is MIT), external audit status review.
 - ADR documents final selection and rejected alternatives with rationale (libsignal: AGPL-3.0 + infra coupling; vodozemac: group semantics, no membership authentication, no exporter, no PQ path; static per-device keys: no FS/PCS against an archive-holding adversary).
 - Client build integrity is part of the E2EE trust story: signed releases, reproducible builds as a goal, update-channel integrity (signed manifests, downgrade protection), binary transparency for client releases on the roadmap.
-- Release signatures establish provenance. Independently verify executable integrity and update freshness. A compromised signer can target a single recipient, so include reproducible builds and release transparency in the supply-chain review.
+- Release signatures establish provenance. Verify package integrity and update freshness. A compromised signer can target a single recipient, so include reproducible builds and release transparency in the supply-chain review.
 
 ## Key transparency and first contact
 Use independently verified fingerprints or invitations while automatic
@@ -325,12 +325,12 @@ Exit criteria:
 - Native clients use bounded authenticated WSS events only as coalesced wake signals for immediate durable-mailbox drains; periodic mailbox reconciliation remains for missed events and offline recovery.
 - Calls remain disabled independently on any target until that target's Phase 5 media path and final packaged-client probes pass; messaging must never fall back to plaintext.
 Exit criteria:
-- All five targets install and complete the packaged E2EE messaging smoke suite. Require signed device packages and physical testing on iOS and Android.
+- All five targets install and complete the packaged E2EE messaging smoke suite. Use CI and user testing, including simulators or emulators for mobile. Sign production packages before distribution.
 - Every shipping target passes asset-origin/navigation, IPC/FFI key-isolation, secure-storage, hostile-server, artifact-integrity, and upgrade/downgrade tests.
 
 ### Phase 6: Guild Encrypted Channels
-Follow [6A–6G](PLAN_E2EE_HOSTILE_SERVER.md) for client-verified execution,
-identity, guild policy, membership, freshness and release tests. Keep existing
+Follow [6A–6G](PLAN_E2EE_HOSTILE_SERVER.md) for client qualification,
+verified identity, guild policy, membership, freshness and release tests. Keep existing
 limits while establishing these guarantees. Benchmark larger groups separately
 before proposing any increase.
 
@@ -381,8 +381,8 @@ Cross-system:
 ## Immediate Next Slice
 Start [6C](PLAN_E2EE_HOSTILE_SERVER.md#6c--verify-executable-code-and-device-state)
 with the [five platform probes](../docs/adr/0003-e2ee-roots-of-trust.md#platform-feasibility).
-Require local execution integrity everywhere. Establish the evidence each
-platform can provide before deciding which remote checks are feasible.
+Require CI and user testing everywhere. Assess peer attestation separately
+for each platform.
 The proposed witness quorum, recovery approvals and time limits remain
 under review. The 6A evaluator and 6B examples run only in tests.
 

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { runDesktopPackageSmoke } from "../tools/smoke-desktop-package.mjs";
+import { parseWindowsSocketCount, runDesktopPackageSmoke } from "../tools/smoke-desktop-package.mjs";
 
 const temporaryRoots = [];
 const platform =
@@ -49,6 +49,14 @@ async function fixture(script) {
     evidencePath,
   };
 }
+
+test("Windows inspection accepts only a complete bounded socket count", () => {
+  assert.equal(parseWindowsSocketCount("0\r\n"), 0);
+  assert.equal(parseWindowsSocketCount("12\r\n"), 12);
+  for (const result of ["", "0 trailing", "0\r\n1", "00", "-1", "1.5", "1".repeat(11)]) {
+    assert.throws(() => parseWindowsSocketCount(result), /invalid socket count/u);
+  }
+});
 
 test("records bounded evidence for a living offline process", async () => {
   const options = await fixture("setInterval(() => {}, 10_000);\n");

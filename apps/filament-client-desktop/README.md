@@ -30,7 +30,9 @@ no filesystem, shell, updater, opener, clipboard, or general network plugin.
   compare installed bytes with a separate build reference before and after
   each observed launch. Manifest and launch evidence schema 2 keep local
   execution `unqualified` and peer attestation `unreviewed`. No smoke
-  result authorizes access to keys.
+  result authorizes access to keys. Desktop jobs also run the shared Rust
+  host tests for credential handling, rollback and rotation recovery.
+  Those tests use isolated test stores and mock network responses.
 - The runtime stores one versioned, bounded access/refresh session record in
   the platform credential service under fixed native identifiers. Logout
   deletes that record idempotently; malformed stored records fail closed and
@@ -204,7 +206,9 @@ npm run smoke:desktop -- \
   --evidence ../../target/package-evidence/local-macos-launch.json
 ```
 
-For Debian and MSI, pass the uninstalled build executable as `--reference`.
+For Debian and MSI, pass the uninstalled build executable as `--reference`
+with `--installer deb` or `--installer msi`. The verifier accounts for Tauri’s
+package-type marker in the reference digest and compares every installed byte.
 For AppImage, launch a separate copy and pass the original AppImage.
 Use `linux` or `windows` only on the matching host. The probe accepts only a
 regular executable, passes a minimal environment with dead proxy endpoints,

@@ -7,15 +7,15 @@
 
 ---
 
-## Next work — 2026-12-16
+## Next work — 2026-12-17
 
 Use the [hostile-server implementation plan](PLAN_E2EE_HOSTILE_SERVER.md)
-for the remaining Phase 6 work. Continue the [6C platform probes](PLAN_E2EE_HOSTILE_SERVER.md#6c--verify-executable-code-and-device-state)
-with independently verified releases and signed device builds. Record peer
-evidence coverage independently from local execution integrity.
-The dated implementation notes below describe the current server-led
-reconciliation path. Production use requires independent client verification
-of running code, authority, membership and freshness.
+for the remaining Phase 6 work. [ADR 0003](../docs/adr/0003-e2ee-roots-of-trust.md#client-qualification)
+requires CI and [user testing](../apps/filament-client-desktop/README.md#user-testing)
+for all five targets. Mobile simulator and emulator runs count. This decision
+supersedes earlier hardware and execution requirements in the dated notes.
+Keep signed distribution, peer policy review, device authorization and
+freshness separate from client testing.
 
 ## Implementation Status — 2026-07-30
 
@@ -1256,7 +1256,7 @@ SQLCipher/OpenSSL and libwebrtc/BoringSSL collision blocker.
 
 Turn the hardened client libraries and configuration into installable,
 production-wired clients. macOS, Windows, Linux, iOS and Android are all
-required. Track missing toolchains, credentials or physical device evidence
+required. Track missing toolchains, credentials or user test results
 as open gates. Every platform needs a verified packaged release path.
 
 The packaged clients bundle the SolidJS application locally, keep MLS and key
@@ -1274,7 +1274,7 @@ disabled and never falls back to unencrypted media.
 | macOS | Required | Produce a universal or explicitly architecture-scoped `.app` package with signing/notarization configuration and local development packaging |
 | Windows | Required | Produce an installable signed-package path with a pinned WebView2 support baseline |
 | Android | Required | Produce signed development and release-package paths using Android Keystore-backed device custody |
-| iOS | Required | Verify the signed arm64 device app and IPA, Keychain custody and on-device messaging. Preserve simulator launch tests separately |
+| iOS | Required | Test Keychain custody and messaging in the simulator. Verify the signed arm64 app and IPA before distribution |
 
 Minimum OS versions, CPU architectures, package formats, and support lifetime
 must be selected and recorded before implementation. Missing release-signing
@@ -1439,9 +1439,9 @@ offline recovery, missed events, and reconciliation.
 - Reuse the native listener and coordinator on Android and iOS. Keep gateway
   and mailbox processing in native code.
 - Extend the installed mobile smoke with authenticated credential persistence
-  and logout assertions, then run the same custody lifecycle on physical
-  Android/iOS devices. Simulator startup/reinstall evidence alone does not
-  satisfy platform custody or packaged messaging exit criteria.
+  and logout assertions. Use the Android emulator and iOS simulator for
+  these flows. A successful launch alone cannot establish key custody
+  or packaged messaging behavior.
 
 ### Exit Criteria
 
@@ -1449,7 +1449,8 @@ offline recovery, missed events, and reconciliation.
 - [ ] macOS package installs, launches offline from bundled assets, and passes the packaged E2EE messaging smoke suite
 - [ ] Windows package installs, launches offline from bundled assets, and passes the packaged E2EE messaging smoke suite
 - [ ] Android package installs, launches offline from bundled assets, and passes the packaged E2EE messaging smoke suite
-- [ ] Signed iOS device package installs, launches offline from bundled assets and passes the packaged E2EE messaging smoke suite on physical hardware
+- [ ] iOS app installs, launches offline from bundled assets and passes the packaged E2EE messaging smoke suite in the simulator or on a device
+- [ ] The same candidate passes CI and user testing across all five platforms
 - [ ] Production session, network, MLS, encrypted-store, mailbox, and settings backends are wired without exposing key material to UI code
 - [ ] Every shipping target uses platform-backed key custody and has no plaintext storage, messaging, or media fallback
 - [ ] Remote application code/navigation is blocked and offline bundled-asset launch is verified on every target
@@ -1516,8 +1517,8 @@ This run provides no installed-package or downgrade evidence for any target.
 ### Phase 6B — Trust decisions and candidate thresholds
 
 [ADR 0003](../docs/adr/0003-e2ee-roots-of-trust.md) records the approved
-five-platform scope. Local execution checks are mandatory. Peer attestation
-requires platform evidence before it can become a universal requirement.
+five-platform scope. The December 17 amendment requires CI and user testing.
+Peer attestation remains a separate per-platform assessment.
 The candidate design uses three of four independent witnesses and permits
 owner recovery with two of three preauthorized trustees and separate
 successor acceptance. The [implementation gates](../docs/adr/0003-e2ee-roots-of-trust.md#review-and-implementation-gates)
@@ -1556,8 +1557,8 @@ distinguishes retryable enrollment from confirmed devices and retains a
 rotation floor separately from SQLCipher. The host rechecks the exact
 certificate, binding and root chain before sync, key replenishment and
 new rotations. No new wire object, crypto dependency or privileged command
-was introduced. Signed device histories, release trust anchors, runtime
-integrity enforcement and independent freshness remain open.
+was introduced. Signed device histories, release trust anchors, user
+testing and independent freshness remain open.
 
 **Local verification on 2026-12-16.** The locked workspace run passed 944
 tests and ignored three benchmarks. Both PostgreSQL E2EE suites ran on an

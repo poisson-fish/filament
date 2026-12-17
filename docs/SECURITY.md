@@ -99,8 +99,8 @@ targets. The [6B fixtures](../crates/filament-core/src/encrypted_channel/tests/t
 model policy with preverified inputs. They confer no runtime authority.
 No platform currently qualifies for protected guilds.
 
-- Verify installed and running code before key use. Assess peer attestation
-  separately on each platform. Require a reviewed policy, certified device,
+- Qualify each packaged client through CI and user testing. Assess peer
+  attestation separately on each platform. Require a certified device,
   current eligibility and explicit admission. Never bypass required evidence.
 - Verify first contact and guild genesis independently. Preserve two-party
   owner succession. The [owner-loss proposal](adr/0003-e2ee-roots-of-trust.md#recovery-after-owner-loss)
@@ -116,8 +116,9 @@ No platform currently qualifies for protected guilds.
 
 The [installed-package checks](../plans/PLAN_E2EE_HOSTILE_SERVER.md#6c--verify-executable-code-and-device-state)
 compare bounded file contents before and after launch. They run outside the
-application and grant no native authority. Independent release verification,
-continuous runtime enforcement and physical device tests remain open.
+application and grant no native authority. Pair CI with [user testing](../apps/filament-client-desktop/README.md#user-testing)
+on the same revision. Simulators and emulators count for mobile testing.
+Distribution still requires signed packages and update protections.
 
 The [native registry](../apps/filament-client-desktop/src-tauri/src/device_registry.rs)
 keeps up to 16 bindings in the existing 2 KiB platform credential. Version 3
@@ -455,5 +456,5 @@ guilds still require independent evidence.
 ### Supply Chain (E2EE Additions)
 - Dependency gate before implementation: `cargo audit` plus `cargo vet` (or equivalent), pinned and hash-locked dependencies, license compatibility gate (OpenMLS is MIT), and external audit status review.
 - E2EE-capable clients require signed releases and update-channel integrity (signed manifests, downgrade protection).
-- Signatures authenticate provenance. A compromised signer can still target one installation. Build machines, key custody and independent verification of loaded code remain trust dependencies.
+- Signatures authenticate provenance. A compromised signer can still target one installation. Build machines, key custody and the installed endpoint remain trust dependencies.
 - Reproducible builds let third parties verify that signed binaries match public source; binary transparency for client releases is the roadmap endpoint.

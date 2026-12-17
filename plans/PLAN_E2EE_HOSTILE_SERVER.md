@@ -9,13 +9,13 @@ authorizes no wire, dependency, privilege or production capability changes.
 
 **6C in progress.** The [first installed-package checks](#6c--verify-executable-code-and-device-state)
 cover build-to-install comparisons and local device continuity. All five
-targets still require independent execution evidence. Keep production
+targets require CI and user testing under [ADR 0003](../docs/adr/0003-e2ee-roots-of-trust.md#client-qualification). Keep production
 capabilities gated until each applicable review passes.
 
 | Milestone | Reviewable result | Depends on |
 | --- | --- | --- |
 | 6A | Local permission evaluator and fixture matrix | Current Rust core |
-| 6B | ADR for execution evidence, bootstrap, recovery and freshness | 6A policy semantics |
+| 6B | ADR for client qualification, bootstrap, recovery and freshness | 6A policy semantics |
 | 6C | Verified application launch and device eligibility | 6B trust anchors |
 | 6D | Signed policy replay and server projection | 6C signer and revocation checks |
 | 6E | Authorization at every MLS transition and application event | 6D verified policy |
@@ -35,7 +35,7 @@ protected capabilities.
 
 | Question | Required evidence | Failure behavior |
 | --- | --- | --- |
-| Is this installation allowed to handle keys? | Independently anchored release policy, verified executable and bundled assets, platform execution evidence, rollback protection | Keep private state locked and disable protected operations |
+| Is this installation allowed to handle keys? | Signed release policy, bundled assets, secure key custody, rollback protection | Keep private state locked and disable protected operations |
 | Which person and device signed this action? | Verified identity binding, certified device, current authorization and revocation state | Reject unknown or revoked signers and suspend on ambiguous continuity |
 | Could that signer authorize the action? | Prior authenticated policy, deterministic transition checks and the exact affected scope | Reject unauthorized changes without changing trusted state |
 | Does this MLS group match that authority? | Verified purpose, guild/channel or call binding, policy commitment, epoch and complete device roster | Withhold group use until the binding and roster agree |
@@ -101,8 +101,8 @@ still use the existing server policy. This increment grants no new access.
 ## 6B — Establish the roots of trust
 
 [ADR 0003](../docs/adr/0003-e2ee-roots-of-trust.md) records the agreed
-direction and the design choices still under review. It covers local and
-peer verification, the five targets, first contact, founder verification,
+direction and the design choices still under review. It covers client
+qualification and peer policy, the five targets, first contact, founder verification,
 owner succession, key rotation and compromise recovery. It reconciles
 public handshake framing and group bounds with ADR 0001.
 
@@ -112,8 +112,8 @@ replayed and misdirected replies, lost sessions, clock rollback, a withheld
 ban and admission of an exact certified device. The [witness tests](../crates/filament-core/src/encrypted_channel/tests/trust/witnesses.rs)
 cover every quorum subset, mixed replies and staggered expiry. The [recovery tests](../crates/filament-core/src/encrypted_channel/tests/trust/recovery.rs)
 count distinct trustees and require separate successor acceptance.
-Inputs stand for verified facts. Real execution, attestation, log proofs
-and network isolation still need independent tests.
+Inputs stand for verified facts. Installed clients, log proofs and network
+isolation still need tests. Assess any proposed peer attestation separately.
 
 - [x] Document the trust anchors, failure modes and proposed witness protocol.
 - [x] Exercise the proposed limits with a controlled clock and the 6A evaluator.
@@ -125,28 +125,21 @@ and network isolation still need independent tests.
 
 ## 6C — Verify executable code and device state
 
-### Installed-client probe matrix · 2026-12-16
+### Installed-client probe matrix · 2026-12-17
 
 The [package verifier](../apps/filament-client-desktop/tools/verify-package.mjs)
 and [CI jobs](../.github/workflows/ci.yml) compare installed bytes with build
 output before and after each observed launch. The probes limit each tree
 to 16,384 entries and each artifact to 1 GiB. The web build has separate
-limits of 4,096 files, 32 MiB per file and 128 MiB total. Its digest alone
-cannot prove which assets the webview used.
+limits of 4,096 files, 32 MiB per file and 128 MiB total.
 
-| Required target | Probe in CI | Local result | Peer evidence still needed |
-| --- | --- | --- | --- |
-| macOS | Compare the mounted app tree on arm64 and x86-64. Change a sealed resource on a disposable ad hoc copy | Apple silicon debug build matched. Modified resource rejected. Intel and signed releases unavailable | Assess consumer and managed installations separately, including Intel coverage |
-| Windows | Compare the installed MSI host with the build executable | Windows 11 unavailable | Demonstrate how enforced application policy covers the running host, WebView2 and certified key |
-| Linux | Compare the installed Debian executable and a separate AppImage copy with their build references | Ubuntu 24.04 x86-64 host unavailable | Distinguish file measurements from enforcement, including absent TPM or policy |
-| iOS | Resolve and compare the installed simulator app tree across launch, restart and reinstall | No iOS SDK or signed physical-device run | Bind the challenged app instance to the certified MLS key and repeat after reinstall |
-| Android | Resolve a single installed base APK and check its digest across all three emulator launches | No attached device or signed arm64 run | Assess Play and direct distribution separately, including key custody and revocation |
-
-All local execution profiles remain **unqualified** and all peer policies
-**unreviewed**. No verifier measured continuous integrity, proved key
-denial or supplied a peer verdict. Simulator checks never satisfy the mobile
-release gates. See [ADR 0003](../docs/adr/0003-e2ee-roots-of-trust.md#platform-feasibility)
-for required OS, library, webview, signing and hardware probes.
+The **All five packaged clients** check requires every platform job,
+including both macOS architectures. Pair a green run with the
+[user testing checklist](../apps/filament-client-desktop/README.md#user-testing)
+for the same revision. The [target matrix](../docs/adr/0003-e2ee-roots-of-trust.md#platform-feasibility)
+identifies CI and user environments. Mobile simulators and emulators count
+for either. The app still ships as a signed package. A smoke result cannot
+authorize keys or attest to the code running on a peer.
 
 ### Native device continuity · 2026-12-17
 
@@ -171,16 +164,10 @@ independent release and revocation evidence before protected admission.
    version floor, expiry, key rotation and revocation. Enforce rollback
    protection across update, restore and reinstall. Keep auto-update disabled
    until the complete path passes.
-2. Establish trust through the OS or another independently trusted verifier.
-   A process checking its own hash cannot bootstrap this guarantee. Specify
-   which measurements each platform enforces at launch, what changes invalidate
-   them, and how keys become unavailable after failure. Evaluate remote
-   evidence independently on each required target, including ordinary
-   consumer and managed installations. For attested admissions verify
-   the chain, freshness, measurement policy and device-key binding. Block
-   unreviewed configurations and reject attempts to negotiate weaker checks.
-   Attestation has a time-of-check limit
-   ([RFC 9334 §10](https://www.rfc-editor.org/rfc/rfc9334.html#section-10)).
+2. Test installation, restart, logout and credential storage through CI
+   and user testing. Keep the installed endpoint in the trusted boundary.
+   Evaluate peer attestation separately on each platform. For any adopted
+   policy verify freshness and device-key binding and reject downgrades.
 3. Extend the existing root rotation and pairing flows with authenticated,
    monotonic device roster revisions. Bind identity, device key, status and
    predecessor. Reject stale certificates on Add, Welcome, history transfer,
@@ -194,10 +181,10 @@ independent release and revocation evidence before protected admission.
    independently authorize device enrollment.
 
 **Exit** — run installed-package tests for tampered assets, rollback, revoked
-release, unavailable verifier, copied evidence and stale device lists. Test
+release, invalid credentials and stale device lists. Test
 that a restored backup cannot lower any trusted revision or resurrect a
 revoked device. Verify platform key custody and IPC isolation on each shipping
-target. Keep the [packaging gates](PLAN_E2EE_IMPL.md#phase-55--packaged-cross-platform-clients).
+target through CI and user testing. Keep the [packaging gates](PLAN_E2EE_IMPL.md#phase-55--packaged-cross-platform-clients).
 
 ## 6D — Authenticate guild governance and persist decisions
 
@@ -311,9 +298,9 @@ before approving the 30-second and 5-second windows.
 | --- | --- |
 | Verified and fresh | Permit only operations authorized by the current bound policy and epoch |
 | Known read loss or missing transition | Stop affected sends, attachments and media immediately. Continue verified repair traffic |
-| Freshness expired, clock unreliable or proof unavailable | Suspend protected live operations. Permit previously verified local history only with trusted execution and applicable local retention |
+| Freshness expired, clock unreliable or proof unavailable | Suspend protected live operations. Permit previously verified local history only with valid local credentials and applicable retention |
 | Conflicting checkpoints or epoch views | Quarantine the group, warn the user and require verified recovery. Never select the highest epoch automatically |
-| Locally revoked device or failed execution verification | Lock keys, terminate active protected sessions and require authorized recovery |
+| Locally revoked device or invalid credential binding | Lock keys, terminate active protected sessions and require authorized recovery |
 
 Verify freshness at use, including outbox retry, reconnect, resume from sleep
 and ongoing calls. A server timestamp, a local restart or a successful HTTP
@@ -356,7 +343,7 @@ rules or enable plaintext fallback.
 
 **Release sequence.** Run fixtures first, then an isolated test deployment,
 then an opt-in packaged pilot with independently verified roots. Require the
-applicable 6A–6F gates, migration tests, per-target installed artifact evidence
+applicable 6A–6F gates, migration tests, CI and user testing on all five targets
 and external security review before production. Keep platform calls separately
 disabled until media passes. Defer larger groups, optional history commitments
 and post-quantum migration to reviewed follow-ups. Sender gaps and history
