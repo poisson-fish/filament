@@ -2,9 +2,16 @@
 db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 ignore = [
+  # Maintenance only, approved 2026-12-17. CI checks the exact locked
+  # versions and expiry in supply-chain/check-maintenance.py.
+  "RUSTSEC-2026-0543", # chrono via object_store, LiveKit and rust-tuf
+  "RUSTSEC-2026-0542", # humantime via object_store
+  "RUSTSEC-2026-0371", # zbus_names via Secret Service
+  "RUSTSEC-2026-0370", # zvariant via Secret Service
+  "RUSTSEC-2026-0372", # zvariant_derive via Secret Service
   # Build-time-only transitive dependency of libcrux/hax. This is an
   # unmaintained notice, not a vulnerability; no replacement is currently
-  # available in the fixed hpke-rs 0.7 provider chain.
+  # available in the pinned provider chain.
   "RUSTSEC-2026-0173",
   # Tauri 2.11.5's required Linux WebKitGTK/GTK3 runtime remains on the
   # unmaintained gtk-rs 0.18 line. The maintainer accepted this exact,
@@ -50,9 +57,12 @@ confidence-threshold = 0.9
 exceptions = [
   # Approved weak-copyleft dependencies used by OpenMLS. Distribution must
   # include THIRD_PARTY_NOTICES.txt and make these exact sources available.
-  { allow = ["MPL-2.0"], crate = "hpke-rs:0.7.0" },
-  { allow = ["MPL-2.0"], crate = "hpke-rs-crypto:0.7.0" },
-  { allow = ["MPL-2.0"], crate = "hpke-rs-rust-crypto:0.7.0" },
+  { allow = ["MPL-2.0"], crate = "hpke-rs:0.8.3" },
+  { allow = ["MPL-2.0"], crate = "hpke-rs-crypto:0.8.1" },
+  { allow = ["MPL-2.0"], crate = "hpke-rs-rust-crypto:0.8.1" },
+  # Only the SQLCipher source carrier. SQLite is public domain, and the
+  # included libtomcrypt sources are unused by our vendored OpenSSL build.
+  { allow = ["blessing", "WTFPL"], crate = "sqlcipher-src:421.0.0" },
   # Exact Tauri 2.11.5 transitives accepted by the maintainer on 2026-07-22.
   # Do not generalize these exceptions or carry them to new versions without
   # re-running the complete advisory/license/source review.
@@ -73,4 +83,4 @@ highlight = "all"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = ["https://github.com/openmls/openmls"]
+allow-git = []

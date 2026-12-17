@@ -1161,7 +1161,7 @@ mod tests {
             Term::from_field_text(search.fields.message_id, message_id),
             IndexRecordOption::Basic,
         );
-        let Ok(top_docs) = searcher.search(&query, &TopDocs::with_limit(1)) else {
+        let Ok(top_docs) = searcher.search(&query, &TopDocs::with_limit(1).order_by_score()) else {
             return false;
         };
         let Some((_score, address)) = top_docs.into_iter().next() else {

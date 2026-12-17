@@ -68,20 +68,11 @@ impl SessionCredentialStore for OsSessionCredentialStore {
         &self,
         request: &ValidatedStoreSessionRequest,
     ) -> Result<StoredSessionMetadata, SessionCredentialError> {
-        let serialized = encode_session(request)?;
-        session_entry()?
-            .set_secret(&serialized)
-            .map_err(|_| SessionCredentialError::Unavailable)?;
-        Ok(StoredSessionMetadata {
-            expires_at_unix: request.expires_at_unix.as_i64(),
-        })
+        write_entry(&session_entry()?, request)
     }
 
     fn clear(&self) -> Result<(), SessionCredentialError> {
-        match session_entry()?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => Err(SessionCredentialError::Unavailable),
-        }
+        clear_entry(&session_entry()?)
     }
 
     fn metadata(&self) -> Result<Option<StoredSessionMetadata>, SessionCredentialError> {
@@ -93,13 +84,37 @@ impl SessionCredentialStore for OsSessionCredentialStore {
     }
 
     fn load(&self) -> Result<Option<StoredSession>, SessionCredentialError> {
-        let serialized = match session_entry()?.get_secret() {
-            Ok(secret) => Zeroizing::new(secret),
-            Err(keyring::Error::NoEntry) => return Ok(None),
-            Err(_) => return Err(SessionCredentialError::Unavailable),
-        };
-        decode_session(&serialized).map(Some)
+        read_entry(&session_entry()?)
     }
+}
+
+fn write_entry(
+    entry: &Entry,
+    request: &ValidatedStoreSessionRequest,
+) -> Result<StoredSessionMetadata, SessionCredentialError> {
+    let serialized = encode_session(request)?;
+    entry
+        .set_secret(&serialized)
+        .map_err(|_| SessionCredentialError::Unavailable)?;
+    Ok(StoredSessionMetadata {
+        expires_at_unix: request.expires_at_unix.as_i64(),
+    })
+}
+
+fn clear_entry(entry: &Entry) -> Result<(), SessionCredentialError> {
+    match entry.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(_) => Err(SessionCredentialError::Unavailable),
+    }
+}
+
+fn read_entry(entry: &Entry) -> Result<Option<StoredSession>, SessionCredentialError> {
+    let serialized = match entry.get_secret() {
+        Ok(secret) => Zeroizing::new(secret),
+        Err(keyring::Error::NoEntry) => return Ok(None),
+        Err(_) => return Err(SessionCredentialError::Unavailable),
+    };
+    decode_session(&serialized).map(Some)
 }
 
 fn session_entry() -> Result<Entry, SessionCredentialError> {
@@ -192,6 +207,23 @@ mod tests {
             100,
         )
         .unwrap()
+    }
+
+    #[test]
+    #[ignore = "requires an OS credential store and uses a disposable account"]
+    fn os_credential_reopen_and_logout() {
+        let account = filament_core::DeviceId::new().to_string();
+        let entry = || Entry::new("com.filament.test.session", &account).unwrap();
+        assert!(read_entry(&entry()).unwrap().is_none());
+        write_entry(&entry(), &valid_session()).unwrap();
+        let restored = read_entry(&entry());
+        clear_entry(&entry()).unwrap();
+        assert_eq!(
+            restored.unwrap().unwrap().access_token.expose(),
+            "A".repeat(64)
+        );
+        assert!(read_entry(&entry()).unwrap().is_none());
+        clear_entry(&entry()).unwrap();
     }
 
     #[test]

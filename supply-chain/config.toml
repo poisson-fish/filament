@@ -4,35 +4,24 @@
 [cargo-vet]
 version = "0.10"
 
-[policy.openmls]
-audit-as-crates-io = true
-
-[policy.openmls_basic_credential]
-audit-as-crates-io = true
-
-[policy.openmls_memory_storage]
-audit-as-crates-io = true
-
-[policy.openmls_rust_crypto]
-audit-as-crates-io = true
-
-[policy.openmls_traits]
-audit-as-crates-io = true
-
 [[exemptions.adler2]]
 version = "2.0.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.aead]]
-version = "0.5.2"
+version = "0.6.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.aes]]
 version = "0.8.4"
 criteria = "safe-to-deploy"
 
+[[exemptions.aes]]
+version = "0.9.4"
+criteria = "safe-to-deploy"
+
 [[exemptions.aes-gcm]]
-version = "0.10.3"
+version = "0.11.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.aho-corasick]]
@@ -86,7 +75,7 @@ version = "2.5.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.async-executor]]
-version = "1.14.0"
+version = "1.14.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.async-io]]
@@ -146,7 +135,7 @@ version = "0.5.6"
 criteria = "safe-to-deploy"
 
 [[exemptions.base16ct]]
-version = "0.2.0"
+version = "1.0.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.base64]]
@@ -157,12 +146,17 @@ criteria = "safe-to-deploy"
 version = "0.22.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.base64]]
+version = "0.23.1"
+criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
+
 [[exemptions.base64ct]]
 version = "1.8.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.bindgen]]
-version = "0.72.1"
+version = "0.73.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.bit-set]]
@@ -307,19 +301,15 @@ version = "1.0.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.cfg_aliases]]
-version = "0.2.1"
+version = "0.2.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.chacha20]]
-version = "0.9.1"
-criteria = "safe-to-deploy"
-
-[[exemptions.chacha20]]
-version = "0.10.0"
+version = "0.10.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.chacha20poly1305]]
-version = "0.10.1"
+version = "0.11.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.chrono]]
@@ -328,6 +318,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.cipher]]
 version = "0.4.4"
+criteria = "safe-to-deploy"
+
+[[exemptions.cipher]]
+version = "0.5.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.clang-sys]]
@@ -351,15 +345,11 @@ version = "2.5.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.const-oid]]
-version = "0.9.6"
-criteria = "safe-to-deploy"
-
-[[exemptions.const-oid]]
 version = "0.10.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.cookie]]
-version = "0.18.1"
+version = "0.18.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.core-foundation]]
@@ -382,6 +372,10 @@ criteria = "safe-to-deploy"
 version = "0.0.7"
 criteria = "safe-to-deploy"
 
+[[exemptions.cpubits]]
+version = "0.1.1"
+criteria = "safe-to-deploy"
+
 [[exemptions.cpufeatures]]
 version = "0.2.17"
 criteria = "safe-to-deploy"
@@ -391,7 +385,7 @@ version = "0.3.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.crabgrind]]
-version = "0.2.6"
+version = "0.4.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.crc]]
@@ -431,8 +425,9 @@ version = "0.2.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.crypto-bigint]]
-version = "0.5.5"
+version = "0.7.12"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.crypto-common]]
 version = "0.1.7"
@@ -463,20 +458,17 @@ version = "0.0.7"
 criteria = "safe-to-deploy"
 
 [[exemptions.ctr]]
-version = "0.9.2"
+version = "0.10.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.ctutils]]
-version = "0.4.2"
+version = "0.4.9"
 criteria = "safe-to-deploy"
 
 [[exemptions.curve25519-dalek]]
-version = "4.1.3"
+version = "5.1.0"
 criteria = "safe-to-deploy"
-
-[[exemptions.curve25519-dalek]]
-version = "5.0.0"
-criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.curve25519-dalek-derive]]
 version = "0.1.1"
@@ -533,12 +525,13 @@ criteria = "safe-to-deploy"
 version = "2.10.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.datasketches]]
+version = "0.5.0"
+criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
+
 [[exemptions.dbus]]
 version = "0.9.12"
-criteria = "safe-to-deploy"
-
-[[exemptions.der]]
-version = "0.7.10"
 criteria = "safe-to-deploy"
 
 [[exemptions.der]]
@@ -634,27 +627,29 @@ version = "1.0.20"
 criteria = "safe-to-deploy"
 
 [[exemptions.ecdsa]]
-version = "0.16.9"
+version = "0.17.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.ed25519]]
-version = "2.2.3"
+version = "3.0.0"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.ed25519-compact]]
 version = "2.2.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.ed25519-dalek]]
-version = "2.2.0"
+version = "3.0.0"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.either]]
 version = "1.15.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.elliptic-curve]]
-version = "0.13.8"
+version = "0.14.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.embed-resource]]
@@ -694,8 +689,9 @@ version = "0.8.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.event-listener]]
-version = "5.4.1"
+version = "5.4.2"
 criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.event-listener-strategy]]
 version = "0.5.4"
@@ -722,11 +718,7 @@ version = "0.3.7"
 criteria = "safe-to-deploy"
 
 [[exemptions.ff]]
-version = "0.13.1"
-criteria = "safe-to-deploy"
-
-[[exemptions.fiat-crypto]]
-version = "0.2.9"
+version = "0.14.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.fiat-crypto]]
@@ -774,7 +766,7 @@ version = "0.3.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.form_urlencoded]]
-version = "1.2.2"
+version = "1.2.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.forwarded-header-value]]
@@ -791,6 +783,11 @@ version = "1.0.2"
 criteria = "safe-to-deploy"
 notes = "Phase 5 pinned LiveKit graph intake. Pending formal source audit."
 
+[[exemptions.frostem]]
+version = "1.20260821.8"
+criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
+
 [[exemptions.fs2]]
 version = "0.4.3"
 criteria = "safe-to-deploy"
@@ -804,11 +801,11 @@ version = "0.3.31"
 criteria = "safe-to-deploy"
 
 [[exemptions.futures-channel]]
-version = "0.3.31"
+version = "0.3.34"
 criteria = "safe-to-deploy"
 
 [[exemptions.futures-core]]
-version = "0.3.31"
+version = "0.3.34"
 criteria = "safe-to-deploy"
 
 [[exemptions.futures-executor]]
@@ -820,7 +817,7 @@ version = "0.5.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.futures-io]]
-version = "0.3.31"
+version = "0.3.34"
 criteria = "safe-to-deploy"
 
 [[exemptions.futures-lite]]
@@ -828,15 +825,15 @@ version = "2.6.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.futures-macro]]
-version = "0.3.31"
+version = "0.3.34"
 criteria = "safe-to-deploy"
 
 [[exemptions.futures-sink]]
-version = "0.3.31"
+version = "0.3.34"
 criteria = "safe-to-deploy"
 
 [[exemptions.futures-task]]
-version = "0.3.31"
+version = "0.3.34"
 criteria = "safe-to-deploy"
 
 [[exemptions.futures-timer]]
@@ -844,7 +841,7 @@ version = "3.0.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.futures-util]]
-version = "0.3.31"
+version = "0.3.34"
 criteria = "safe-to-deploy"
 
 [[exemptions.gdk]]
@@ -892,7 +889,7 @@ version = "0.4.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.ghash]]
-version = "0.5.1"
+version = "0.6.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.gio]]
@@ -928,7 +925,7 @@ version = "0.10.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.group]]
-version = "0.13.0"
+version = "0.14.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.gtk]]
@@ -944,7 +941,7 @@ version = "0.18.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.h2]]
-version = "0.4.13"
+version = "0.4.21"
 criteria = "safe-to-deploy"
 
 [[exemptions.hashbrown]]
@@ -963,6 +960,11 @@ criteria = "safe-to-deploy"
 version = "0.16.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.hashbrown]]
+version = "0.17.2"
+criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
+
 [[exemptions.hashlink]]
 version = "0.10.0"
 criteria = "safe-to-deploy"
@@ -971,12 +973,24 @@ criteria = "safe-to-deploy"
 version = "0.3.7"
 criteria = "safe-to-deploy"
 
+[[exemptions.hax-lib]]
+version = "0.4.2"
+criteria = "safe-to-deploy"
+
 [[exemptions.hax-lib-macros]]
 version = "0.3.7"
 criteria = "safe-to-deploy"
 
+[[exemptions.hax-lib-macros]]
+version = "0.4.2"
+criteria = "safe-to-deploy"
+
 [[exemptions.hax-lib-macros-types]]
 version = "0.3.7"
+criteria = "safe-to-deploy"
+
+[[exemptions.hax-lib-macros-types]]
+version = "0.4.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.heck]]
@@ -1016,20 +1030,24 @@ version = "0.5.12"
 criteria = "safe-to-deploy"
 
 [[exemptions.hpke-rs]]
-version = "0.7.0"
+version = "0.8.3"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.hpke-rs-crypto]]
-version = "0.7.0"
+version = "0.8.1"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.hpke-rs-libcrux]]
-version = "0.7.0"
+version = "0.8.3"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.hpke-rs-rust-crypto]]
-version = "0.7.0"
+version = "0.8.1"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.html5ever]]
 version = "0.38.0"
@@ -1037,6 +1055,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.htmlescape]]
 version = "0.3.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.http]]
+version = "0.2.12"
 criteria = "safe-to-deploy"
 
 [[exemptions.http]]
@@ -1068,7 +1090,7 @@ version = "0.4.13"
 criteria = "safe-to-deploy"
 
 [[exemptions.hyper]]
-version = "1.8.1"
+version = "1.13.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.hyper-rustls]]
@@ -1081,10 +1103,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.hyper-util]]
 version = "0.1.20"
-criteria = "safe-to-deploy"
-
-[[exemptions.hyperloglogplus]]
-version = "0.4.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.iana-time-zone]]
@@ -1159,6 +1177,15 @@ criteria = "safe-to-deploy"
 version = "0.1.4"
 criteria = "safe-to-deploy"
 
+[[exemptions.inout]]
+version = "0.2.6"
+criteria = "safe-to-deploy"
+
+[[exemptions.inventory]]
+version = "0.3.27"
+criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
+
 [[exemptions.ipnet]]
 version = "2.11.0"
 criteria = "safe-to-deploy"
@@ -1216,15 +1243,7 @@ version = "10.4.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.k256]]
-version = "0.13.4"
-criteria = "safe-to-deploy"
-
-[[exemptions.keccak]]
-version = "0.2.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.kem]]
-version = "0.3.0"
+version = "0.14.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.keyboard-types]]
@@ -1262,84 +1281,113 @@ version = "0.9.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.libc]]
-version = "0.2.181"
+version = "0.2.191"
 criteria = "safe-to-deploy"
 
 [[exemptions.libcrux-aead]]
-version = "0.0.9"
+version = "0.0.12"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.libcrux-aes]]
-version = "0.0.9"
+version = "0.0.12"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.libcrux-chacha20poly1305]]
-version = "0.0.9"
+version = "0.0.12"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.libcrux-curve25519]]
-version = "0.0.8"
+version = "0.0.11"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.libcrux-ecdh]]
-version = "0.0.8"
+version = "0.0.11"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.libcrux-hacl-rs]]
-version = "0.0.5"
+version = "0.0.8"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.libcrux-hkdf]]
-version = "0.0.8"
+version = "0.0.11"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.libcrux-hmac]]
-version = "0.0.8"
+version = "0.0.11"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
+
+[[exemptions.libcrux-hmac-drbg]]
+version = "0.0.4"
+criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.libcrux-intrinsics]]
-version = "0.0.8"
+version = "0.0.11"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.libcrux-kem]]
-version = "0.0.9"
+version = "0.0.12"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.libcrux-macros]]
-version = "0.0.3"
+version = "0.0.5"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.libcrux-ml-kem]]
-version = "0.0.10"
+version = "0.0.13"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.libcrux-p256]]
-version = "0.0.8"
+version = "0.0.11"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
+
+[[exemptions.libcrux-p384]]
+version = "0.0.4"
+criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.libcrux-platform]]
-version = "0.0.3"
+version = "0.0.5"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.libcrux-poly1305]]
-version = "0.0.6"
+version = "0.0.9"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.libcrux-secrets]]
-version = "0.0.6"
+version = "0.0.9"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.libcrux-sha2]]
-version = "0.0.8"
+version = "0.0.11"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.libcrux-sha3]]
-version = "0.0.10"
+version = "0.0.13"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.libcrux-traits]]
-version = "0.0.8"
+version = "0.0.11"
 criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.libdbus-sys]]
 version = "0.2.7"
@@ -1353,18 +1401,14 @@ criteria = "safe-to-deploy"
 version = "0.8.9"
 criteria = "safe-to-deploy"
 
-[[exemptions.libm]]
-version = "0.2.16"
-criteria = "safe-to-deploy"
-
 [[exemptions.libredox]]
 version = "0.1.12"
 criteria = "safe-to-deploy"
 
 [[exemptions.libsqlite3-sys]]
-version = "0.37.0"
+version = "0.41.0"
 criteria = "safe-to-deploy"
-notes = "Phase 1 E2EE inventory: MIT bindings that vendor SQLCipher for deterministic desktop builds; SQLCipher is permissively licensed. Pending formal source audit."
+notes = "Phase 6C patched SQLCipher intake. Native builds use vendored OpenSSL. See docs/E2EE_SUPPLY_CHAIN.md."
 
 [[exemptions.libwebrtc]]
 version = "0.3.42"
@@ -1376,8 +1420,9 @@ version = "1.0.12"
 criteria = "safe-to-deploy"
 
 [[exemptions.linux-raw-sys]]
-version = "0.11.0"
+version = "0.12.1"
 criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.litemap]]
 version = "0.8.1"
@@ -1427,16 +1472,18 @@ version = "0.4.29"
 criteria = "safe-to-deploy"
 
 [[exemptions.lru]]
-version = "0.12.5"
+version = "0.18.5"
 criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.lru-slab]]
 version = "0.1.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.lz4_flex]]
-version = "0.11.6"
+version = "0.14.2"
 criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.markup5ever]]
 version = "0.38.0"
@@ -1448,6 +1495,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.matchit]]
 version = "0.8.4"
+criteria = "safe-to-deploy"
+
+[[exemptions.maybe-async]]
+version = "0.2.11"
 criteria = "safe-to-deploy"
 
 [[exemptions.md-5]]
@@ -1483,20 +1534,9 @@ version = "0.8.9"
 criteria = "safe-to-deploy"
 
 [[exemptions.mio]]
-version = "1.1.1"
+version = "1.2.6"
 criteria = "safe-to-deploy"
-
-[[exemptions.ml-dsa]]
-version = "0.1.1"
-criteria = "safe-to-deploy"
-
-[[exemptions.ml-kem]]
-version = "0.3.2"
-criteria = "safe-to-deploy"
-
-[[exemptions.module-lattice]]
-version = "0.2.3"
-criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.muda]]
 version = "0.19.3"
@@ -1507,8 +1547,9 @@ version = "0.10.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.murmurhash32]]
-version = "0.3.1"
+version = "0.4.0"
 criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.ndk]]
 version = "0.9.0"
@@ -1528,7 +1569,7 @@ version = "1.0.6"
 criteria = "safe-to-deploy"
 
 [[exemptions.nix]]
-version = "0.31.2"
+version = "0.31.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.nom]]
@@ -1667,34 +1708,35 @@ criteria = "safe-to-deploy"
 version = "0.1.13"
 criteria = "safe-to-deploy"
 
-[[exemptions.opaque-debug]]
-version = "0.3.1"
-criteria = "safe-to-deploy"
-
 [[exemptions.openmls]]
-version = "0.8.1@git:0e99bc8814d136f0bc7bc9ce86dd288eb32273ed"
+version = "0.10.0-rc.3"
 criteria = "safe-to-deploy"
-notes = "Phase 1 E2EE inventory: exact signed upstream dependency-fix revision of the MIT RFC 9420 implementation selected by ADR 0001. Pending formal security review tracked by the Phase 7 exit criteria."
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.openmls_basic_credential]]
-version = "0.5.0@git:0e99bc8814d136f0bc7bc9ce86dd288eb32273ed"
+version = "0.7.0-rc.3"
 criteria = "safe-to-deploy"
-notes = "Phase 1 E2EE inventory: exact signed upstream fix revision of MIT BasicCredential and SignatureKeyPair support. Pending formal source audit."
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.openmls_memory_storage]]
-version = "0.5.0@git:0e99bc8814d136f0bc7bc9ce86dd288eb32273ed"
+version = "0.7.0-rc.3"
 criteria = "safe-to-deploy"
-notes = "Phase 1 E2EE inventory: exact signed upstream fix revision of the MIT in-memory OpenMLS storage provider. Pending formal source audit."
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.openmls_rust_crypto]]
-version = "0.5.1@git:0e99bc8814d136f0bc7bc9ce86dd288eb32273ed"
+version = "0.7.0-rc.3"
 criteria = "safe-to-deploy"
-notes = "Phase 1 E2EE inventory: exact signed upstream fix revision of the MIT OpenMLS RustCrypto provider; selects hpke-rs 0.7.0 and patched libcrux crates. Pending formal source audit."
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
+
+[[exemptions.openmls_serialization_helpers]]
+version = "0.1.1-rc.3"
+criteria = "safe-to-deploy"
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.openmls_traits]]
-version = "0.5.0@git:0e99bc8814d136f0bc7bc9ce86dd288eb32273ed"
+version = "0.7.0-rc.3"
 criteria = "safe-to-deploy"
-notes = "Phase 1 E2EE inventory: exact signed upstream fix revision of the MIT OpenMLS provider and storage traits. Pending formal source audit."
+notes = "Phase 6C OpenMLS provider security update. Exact registry intake only, formal cryptographic review pending."
 
 [[exemptions.openssl-probe]]
 version = "0.2.1"
@@ -1714,12 +1756,17 @@ notes = "Phase 1 E2EE inventory: MIT OpenSSL bindings used by the vendored SQLCi
 version = "0.2.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.ordered-float]]
+version = "5.5.1"
+criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
+
 [[exemptions.ordered-stream]]
 version = "0.2.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.orion]]
-version = "0.17.12"
+version = "0.17.16"
 criteria = "safe-to-deploy"
 
 [[exemptions.os_info]]
@@ -1731,11 +1778,11 @@ version = "0.9.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.p256]]
-version = "0.13.2"
+version = "0.14.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.p384]]
-version = "0.13.1"
+version = "0.14.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.pango]]
@@ -1783,7 +1830,7 @@ version = "0.6.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.pem-rfc7468]]
-version = "0.7.0"
+version = "1.0.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.percent-encoding]]
@@ -1823,19 +1870,11 @@ version = "1.1.10"
 criteria = "safe-to-deploy"
 
 [[exemptions.pin-project-lite]]
-version = "0.2.16"
-criteria = "safe-to-deploy"
-
-[[exemptions.pin-utils]]
-version = "0.1.0"
+version = "0.2.19"
 criteria = "safe-to-deploy"
 
 [[exemptions.piper]]
 version = "0.2.5"
-criteria = "safe-to-deploy"
-
-[[exemptions.pkcs8]]
-version = "0.10.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.pkcs8]]
@@ -1863,11 +1902,11 @@ version = "3.11.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.poly1305]]
-version = "0.8.0"
+version = "0.9.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.polyval]]
-version = "0.6.2"
+version = "0.7.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.portable-atomic]]
@@ -1894,8 +1933,12 @@ criteria = "safe-to-deploy"
 version = "0.2.37"
 criteria = "safe-to-deploy"
 
+[[exemptions.primefield]]
+version = "0.14.0"
+criteria = "safe-to-deploy"
+
 [[exemptions.primeorder]]
-version = "0.13.6"
+version = "0.14.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.proc-macro-crate]]
@@ -1947,7 +1990,7 @@ version = "0.12.6"
 criteria = "safe-to-deploy"
 
 [[exemptions.pulldown-cmark]]
-version = "0.13.0"
+version = "0.13.6"
 criteria = "safe-to-deploy"
 
 [[exemptions.quanta]]
@@ -1963,11 +2006,11 @@ version = "0.11.9"
 criteria = "safe-to-deploy"
 
 [[exemptions.quinn-proto]]
-version = "0.11.16"
+version = "0.11.19"
 criteria = "safe-to-deploy"
 
 [[exemptions.quinn-udp]]
-version = "0.5.14"
+version = "0.5.16"
 criteria = "safe-to-deploy"
 
 [[exemptions.quote]]
@@ -2012,10 +2055,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.rand_core]]
 version = "0.10.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.rand_distr]]
-version = "0.4.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.rand_pcg]]
@@ -2079,7 +2118,7 @@ version = "0.13.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.rfc6979]]
-version = "0.4.0"
+version = "0.6.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.ring]]
@@ -2087,21 +2126,17 @@ version = "0.17.14"
 criteria = "safe-to-deploy"
 
 [[exemptions.rsqlite-vfs]]
-version = "0.1.1"
+version = "0.2.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.rtrb]]
-version = "0.3.4"
+version = "0.3.6"
 criteria = "safe-to-deploy"
 
 [[exemptions.rusqlite]]
-version = "0.39.0"
+version = "0.44.0"
 criteria = "safe-to-deploy"
-notes = "Phase 1 E2EE inventory: MIT safe Rust bindings used with bundled SQLCipher for the device-local encrypted store. Pending formal source audit."
-
-[[exemptions.rust-stemmers]]
-version = "1.2.0"
-criteria = "safe-to-deploy"
+notes = "Phase 6C patched SQLCipher intake. Native builds use vendored OpenSSL. See docs/E2EE_SUPPLY_CHAIN.md."
 
 [[exemptions.rustc-hash]]
 version = "2.1.1"
@@ -2112,11 +2147,12 @@ version = "0.4.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.rustix]]
-version = "1.1.3"
+version = "1.1.6"
 criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.rustls]]
-version = "0.23.36"
+version = "0.23.49"
 criteria = "safe-to-deploy"
 
 [[exemptions.rustls-native-certs]]
@@ -2128,7 +2164,7 @@ version = "1.14.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.rustls-webpki]]
-version = "0.103.13"
+version = "0.103.17"
 criteria = "safe-to-deploy"
 
 [[exemptions.rustversion]]
@@ -2172,7 +2208,7 @@ version = "1.0.9"
 criteria = "safe-to-deploy"
 
 [[exemptions.sec1]]
-version = "0.7.3"
+version = "0.8.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.secret-service]]
@@ -2199,6 +2235,11 @@ criteria = "safe-to-deploy"
 version = "1.0.228"
 criteria = "safe-to-deploy"
 
+[[exemptions.serde-tuple-vec-map]]
+version = "1.0.1"
+criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
+
 [[exemptions.serde-untagged]]
 version = "0.1.9"
 criteria = "safe-to-deploy"
@@ -2221,7 +2262,7 @@ version = "0.29.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.serde_json]]
-version = "1.0.149"
+version = "1.0.157"
 criteria = "safe-to-deploy"
 
 [[exemptions.serde_path_to_error]]
@@ -2252,6 +2293,10 @@ criteria = "safe-to-deploy"
 version = "3.21.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.serdect]]
+version = "0.4.3"
+criteria = "safe-to-deploy"
+
 [[exemptions.serialize-to-javascript]]
 version = "0.1.2"
 criteria = "safe-to-deploy"
@@ -2276,24 +2321,16 @@ criteria = "safe-to-deploy"
 version = "0.11.0"
 criteria = "safe-to-deploy"
 
-[[exemptions.sha3]]
-version = "0.11.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.sha3]]
-version = "0.12.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.shake]]
-version = "0.1.0"
-criteria = "safe-to-deploy"
-
 [[exemptions.sharded-slab]]
 version = "0.1.7"
 criteria = "safe-to-deploy"
 
 [[exemptions.shlex]]
 version = "1.3.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.shlex]]
+version = "2.0.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.signal-hook-registry]]
@@ -2317,8 +2354,9 @@ version = "1.0.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.sketches-ddsketch]]
-version = "0.3.0"
+version = "0.4.2"
 criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.slab]]
 version = "0.4.12"
@@ -2329,8 +2367,9 @@ version = "1.15.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.socket2]]
-version = "0.6.2"
+version = "0.6.7"
 criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.softbuffer]]
 version = "0.4.8"
@@ -2349,19 +2388,21 @@ version = "0.3.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.spki]]
-version = "0.7.3"
-criteria = "safe-to-deploy"
-
-[[exemptions.spki]]
 version = "0.8.0"
 criteria = "safe-to-deploy"
 
-[[exemptions.sponge-cursor]]
-version = "0.1.0"
+[[exemptions.sqlcipher-src]]
+version = "421.0.0+sqlcipher-4.21.0-sqlite-3.54.1-libtomcrypt-1.18.2"
 criteria = "safe-to-deploy"
+notes = "Phase 6C patched SQLCipher intake. Native builds use vendored OpenSSL. See docs/E2EE_SUPPLY_CHAIN.md."
+
+[[exemptions.sqlcipher-src]]
+version = "422.0.0+sqlcipher-4.22.0-sqlite-3.55.0-libtomcrypt-1.18.2"
+criteria = "safe-to-deploy"
+notes = "Phase 6C patched SQLCipher intake. Native builds use vendored OpenSSL. See docs/E2EE_SUPPLY_CHAIN.md."
 
 [[exemptions.sqlite-wasm-rs]]
-version = "0.5.5"
+version = "0.7.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.sqlx]]
@@ -2427,7 +2468,7 @@ version = "2.0.114"
 criteria = "safe-to-deploy"
 
 [[exemptions.syn]]
-version = "3.0.1"
+version = "3.0.10"
 criteria = "safe-to-deploy"
 
 [[exemptions.sync_wrapper]]
@@ -2443,40 +2484,48 @@ version = "6.2.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.tantivy]]
-version = "0.25.0"
+version = "0.27.0"
 criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.tantivy-bitpacker]]
-version = "0.9.0"
+version = "0.27.0"
 criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.tantivy-columnar]]
-version = "0.6.0"
+version = "0.27.0"
 criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.tantivy-common]]
-version = "0.10.0"
+version = "0.27.0"
 criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.tantivy-fst]]
 version = "0.5.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.tantivy-query-grammar]]
-version = "0.25.0"
+version = "0.27.0"
 criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.tantivy-sstable]]
-version = "0.6.0"
+version = "0.27.0"
 criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.tantivy-stacker]]
-version = "0.6.0"
+version = "0.27.0"
 criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.tantivy-tokenizer-api]]
-version = "0.6.0"
+version = "0.7.0"
 criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.tao]]
 version = "0.35.3"
@@ -2539,7 +2588,7 @@ version = "1.0.69"
 criteria = "safe-to-deploy"
 
 [[exemptions.thiserror]]
-version = "2.0.18"
+version = "2.0.21"
 criteria = "safe-to-deploy"
 
 [[exemptions.thiserror-impl]]
@@ -2547,7 +2596,7 @@ version = "1.0.69"
 criteria = "safe-to-deploy"
 
 [[exemptions.thiserror-impl]]
-version = "2.0.18"
+version = "2.0.21"
 criteria = "safe-to-deploy"
 
 [[exemptions.thread_local]]
@@ -2588,12 +2637,14 @@ version = "0.5.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.tokio]]
-version = "1.49.0"
+version = "1.54.2"
 criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.tokio-macros]]
-version = "2.6.0"
+version = "2.7.2"
 criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.tokio-rustls]]
 version = "0.26.4"
@@ -2715,12 +2766,21 @@ criteria = "safe-to-deploy"
 version = "0.2.5"
 criteria = "safe-to-deploy"
 
+[[exemptions.tuf]]
+version = "0.3.0-beta14"
+criteria = "safe-to-deploy"
+notes = "Phase 6C offline TUF verification only. Network transport disabled, production release qualification pending."
+
 [[exemptions.tungstenite]]
 version = "0.28.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.tungstenite]]
 version = "0.29.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.typed-path]]
+version = "0.12.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.typeid]]
@@ -2730,6 +2790,16 @@ criteria = "safe-to-deploy"
 [[exemptions.typenum]]
 version = "1.20.1"
 criteria = "safe-to-deploy"
+
+[[exemptions.typetag]]
+version = "0.2.23"
+criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
+
+[[exemptions.typetag-impl]]
+version = "0.2.23"
+criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.uds_windows]]
 version = "1.2.1"
@@ -2792,15 +2862,20 @@ version = "0.2.6"
 criteria = "safe-to-deploy"
 
 [[exemptions.universal-hash]]
-version = "0.5.1"
+version = "0.6.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.untrusted]]
 version = "0.9.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.unwrap-infallible]]
+version = "1.0.0"
+criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
+
 [[exemptions.url]]
-version = "2.5.8"
+version = "2.5.9"
 criteria = "safe-to-deploy"
 
 [[exemptions.urlpattern]]
@@ -2852,7 +2927,7 @@ version = "2.5.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.want]]
-version = "0.3.1"
+version = "0.3.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.wasi]]
@@ -2933,9 +3008,8 @@ criteria = "safe-to-deploy"
 notes = "Phase 5 E2EE inventory: Apache-2.0 generated native bindings selected by libwebrtc 0.3.42. Pending formal source audit."
 
 [[exemptions.webrtc-sys-build]]
-version = "0.3.18"
+version = "0.3.22"
 criteria = "safe-to-deploy"
-notes = "Phase 5 E2EE inventory: Apache-2.0 pinned-artifact build helper selected by libwebrtc 0.3.42. Pending formal source audit."
 
 [[exemptions.webview2-com]]
 version = "0.38.2"
@@ -3051,10 +3125,6 @@ version = "0.59.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.windows-sys]]
-version = "0.60.2"
-criteria = "safe-to-deploy"
-
-[[exemptions.windows-sys]]
 version = "0.61.2"
 criteria = "safe-to-deploy"
 
@@ -3068,10 +3138,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.windows-targets]]
 version = "0.52.6"
-criteria = "safe-to-deploy"
-
-[[exemptions.windows-targets]]
-version = "0.53.5"
 criteria = "safe-to-deploy"
 
 [[exemptions.windows-threading]]
@@ -3094,10 +3160,6 @@ criteria = "safe-to-deploy"
 version = "0.52.6"
 criteria = "safe-to-deploy"
 
-[[exemptions.windows_aarch64_gnullvm]]
-version = "0.53.1"
-criteria = "safe-to-deploy"
-
 [[exemptions.windows_aarch64_msvc]]
 version = "0.42.2"
 criteria = "safe-to-deploy"
@@ -3110,10 +3172,6 @@ criteria = "safe-to-deploy"
 version = "0.52.6"
 criteria = "safe-to-deploy"
 
-[[exemptions.windows_aarch64_msvc]]
-version = "0.53.1"
-criteria = "safe-to-deploy"
-
 [[exemptions.windows_i686_gnu]]
 version = "0.42.2"
 criteria = "safe-to-deploy"
@@ -3124,20 +3182,12 @@ criteria = "safe-to-deploy"
 
 [[exemptions.windows_i686_gnu]]
 version = "0.52.6"
-criteria = "safe-to-deploy"
-
-[[exemptions.windows_i686_gnu]]
-version = "0.53.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.windows_i686_gnullvm]]
 version = "0.52.6"
 criteria = "safe-to-deploy"
 
-[[exemptions.windows_i686_gnullvm]]
-version = "0.53.1"
-criteria = "safe-to-deploy"
-
 [[exemptions.windows_i686_msvc]]
 version = "0.42.2"
 criteria = "safe-to-deploy"
@@ -3148,10 +3198,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.windows_i686_msvc]]
 version = "0.52.6"
-criteria = "safe-to-deploy"
-
-[[exemptions.windows_i686_msvc]]
-version = "0.53.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.windows_x86_64_gnu]]
@@ -3166,10 +3212,6 @@ criteria = "safe-to-deploy"
 version = "0.52.6"
 criteria = "safe-to-deploy"
 
-[[exemptions.windows_x86_64_gnu]]
-version = "0.53.1"
-criteria = "safe-to-deploy"
-
 [[exemptions.windows_x86_64_gnullvm]]
 version = "0.42.2"
 criteria = "safe-to-deploy"
@@ -3182,10 +3224,6 @@ criteria = "safe-to-deploy"
 version = "0.52.6"
 criteria = "safe-to-deploy"
 
-[[exemptions.windows_x86_64_gnullvm]]
-version = "0.53.1"
-criteria = "safe-to-deploy"
-
 [[exemptions.windows_x86_64_msvc]]
 version = "0.42.2"
 criteria = "safe-to-deploy"
@@ -3196,10 +3234,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.windows_x86_64_msvc]]
 version = "0.52.6"
-criteria = "safe-to-deploy"
-
-[[exemptions.windows_x86_64_msvc]]
-version = "0.53.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.winnow]]
@@ -3242,6 +3276,10 @@ criteria = "safe-to-deploy"
 version = "0.244.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.wnaf]]
+version = "0.14.1"
+criteria = "safe-to-deploy"
+
 [[exemptions.writeable]]
 version = "0.6.2"
 criteria = "safe-to-deploy"
@@ -3250,20 +3288,12 @@ criteria = "safe-to-deploy"
 version = "0.55.1"
 criteria = "safe-to-deploy"
 
-[[exemptions.x-wing]]
-version = "0.1.0"
-criteria = "safe-to-deploy"
-
 [[exemptions.x11]]
 version = "2.21.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.x11-dl]]
 version = "2.21.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.x25519-dalek]]
-version = "2.0.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.x25519-dalek]]
@@ -3333,7 +3363,11 @@ version = "0.11.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.zip]]
-version = "0.6.6"
+version = "9.0.5"
+criteria = "safe-to-deploy"
+
+[[exemptions.zlib-rs]]
+version = "0.6.10"
 criteria = "safe-to-deploy"
 
 [[exemptions.zmij]]
@@ -3341,15 +3375,17 @@ version = "1.0.20"
 criteria = "safe-to-deploy"
 
 [[exemptions.zstd]]
-version = "0.13.3"
+version = "0.14.5"
 criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.zstd-safe]]
-version = "7.2.4"
+version = "8.4.0"
 criteria = "safe-to-deploy"
+notes = "Phase 6C dependency update for Tantivy, Tokio and RustSec soundness fixes. Exact lockfile intake, pending source review."
 
 [[exemptions.zstd-sys]]
-version = "2.0.16+zstd.1.5.7"
+version = "2.2.0+zstd.1.6.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.zvariant]]

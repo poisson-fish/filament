@@ -12,12 +12,14 @@
 //! - Device certificates bind `(user_id, device_id, device_signature_pubkey)`
 //!   under the root key's signature.
 
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use filament_core::{DeviceCertificate, DeviceId, UserId};
-use rand::rngs::OsRng;
+use rand::{rngs::OsRng, RngCore as _};
 use zeroize::Zeroizing;
 
 use crate::error::IdentityError;
+
+pub mod roster;
 
 /// Byte prefix for the signed certificate payload.
 ///
@@ -69,9 +71,9 @@ impl RootIdentityKey {
     /// Panics if the OS random number generator fails (extremely unlikely).
     #[must_use]
     pub fn generate() -> Self {
-        let mut rng = OsRng;
-        let signing_key = SigningKey::generate(&mut rng);
-        Self { signing_key }
+        let mut seed = Zeroizing::new([0; 32]);
+        OsRng.fill_bytes(seed.as_mut());
+        Self::from_secret_bytes(&seed)
     }
 
     /// Returns the public verification key bytes (32 bytes for Ed25519).
@@ -216,13 +218,13 @@ pub fn verify_root_identity_rotation_proof(
         &proof.new_root_key_pub,
     );
     previous_verifier
-        .verify(
+        .verify_strict(
             &payload,
             &Signature::from_bytes(&proof.previous_root_signature),
         )
         .map_err(|_| IdentityError::SignatureVerificationFailed)?;
     new_verifier
-        .verify(&payload, &Signature::from_bytes(&proof.new_root_signature))
+        .verify_strict(&payload, &Signature::from_bytes(&proof.new_root_signature))
         .map_err(|_| IdentityError::SignatureVerificationFailed)
 }
 
@@ -321,7 +323,7 @@ pub fn verify_device_certificate(
     let payload = certificate_signing_payload(user_id, device_id, device_signature_pubkey);
 
     verifying_key
-        .verify(&payload, &signature)
+        .verify_strict(&payload, &signature)
         .map_err(|_| IdentityError::SignatureVerificationFailed)
 }
 

@@ -251,10 +251,14 @@ async function smokeAndroid({
   commandRunner,
   delayRunner,
 }) {
-  if (process.platform !== "linux" && commandRunner === defaultCommandRunner) {
-    throw new Error("Android package smoke requires the Linux CI host");
+  if (!["linux", "darwin"].includes(process.platform) && commandRunner === defaultCommandRunner) {
+    throw new Error("Android package smoke requires a Linux or macOS host");
   }
   const serial = exactAndroidDevice(device);
+  // The probe toggles airplane mode and uninstalls the app. Never run it on a phone.
+  if (!/^emulator-[0-9]{4,5}$/u.test(serial)) {
+    throw new Error("Android smoke requires a disposable emulator");
+  }
   const adb = (stage, args, options) =>
     runCommand(commandRunner, stage, "adb", ["-s", serial, ...args], options);
   const verifyInstalled = async () => {

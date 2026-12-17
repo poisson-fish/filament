@@ -498,6 +498,24 @@ impl PairedRootIdentity {
     }
 }
 
+/// Check the live source and a never-used destination ID before a QR root transfer.
+/// A successful transfer grants no entry in this roster.
+///
+/// # Errors
+/// Rejects retired devices, recycled IDs and invalid pairing material.
+pub fn create_authorized_pairing_transfer(
+    roster: &crate::DeviceRoster,
+    existing: &MlsDevice,
+    root: &RootIdentityKey,
+    offer: &ScannedPairingOffer,
+    now_unix: i64,
+) -> Result<PairingTransfer, PairingError> {
+    if !roster.permits(existing) || !roster.unused(offer.new_device_id()) {
+        return Err(PairingError::AuthenticationFailed);
+    }
+    create_pairing_transfer(existing, root, offer, now_unix)
+}
+
 /// Encrypt the user's root identity from an existing certified device to a
 /// scanned, short-lived pairing receiver.
 ///

@@ -285,6 +285,17 @@ secrets, account data, device identifiers and raw logs. Offline-only CI
 artifacts deliberately cannot reach the test server. Use a build of the
 same revision configured for the isolated server for authenticated tests.
 
+## Offline release and continuity checks
+
+Run `cargo test --locked -p filament-client-desktop-security --lib release::`
+from the workspace root. On Apple silicon set `FILAMENT_TEST_MACOS_MANIFEST`
+to the absolute path of the freshly measured macOS manifest to exercise
+the package from this build. Tests generate disposable signing keys in memory.
+Run `cargo test --locked -p filament-client-desktop-security --lib os_credential_ -- --ignored`
+with an unlocked OS credential store for the isolated session, database and
+release restart tests. Each test uses unique accounts and removes its records.
+These checks provide no production authority. See the [native trust boundaries](../../docs/SECURITY.md#gated-native-verification).
+
 ## Verified evidence
 
 On 2026-07-22, an unsigned local macOS `Filament.app` built successfully,

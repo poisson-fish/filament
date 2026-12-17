@@ -97,7 +97,7 @@ pub(crate) fn collect_index_message_ids_for_guild_from_index(
     }
 
     let top_docs = searcher
-        .search(&guild_query, &TopDocs::with_limit(count))
+        .search(&guild_query, &TopDocs::with_limit(count).order_by_score())
         .map_err(|_| AuthFailure::Internal)?;
     let mut message_ids = HashSet::with_capacity(top_docs.len());
     for (_score, address) in top_docs {

@@ -334,3 +334,15 @@ test("rejects a modified installed iOS app without leaking the container path", 
   );
   await assert.rejects(readFile(options.evidencePath), { code: "ENOENT" });
 });
+
+test("Android smoke refuses physical and network devices before any adb command", async () => {
+  const inputs = await fixture("android");
+  for (const device of ["physical-phone", "127.0.0.1:5555"]) {
+    await assert.rejects(runMobilePackageSmoke({
+      ...inputs,
+      platform: "android",
+      device,
+      commandRunner: () => assert.fail("must not touch a physical device"),
+    }), /disposable emulator/u);
+  }
+});

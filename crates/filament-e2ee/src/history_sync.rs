@@ -186,6 +186,24 @@ impl HistorySyncReceiver {
         Ok(encoded)
     }
 
+    /// Recheck both certified endpoints on every import.
+    ///
+    /// # Errors
+    /// Rejects stale or substituted devices before decryption or history writes.
+    pub fn import_authorized_page(
+        &mut self,
+        roster: &crate::DeviceRoster,
+        receiver: &MlsDevice,
+        store: &dyn LocalKeyStore,
+        page: &EncryptedHistorySyncPage,
+        now_unix: i64,
+    ) -> Result<HistorySyncImport, HistorySyncError> {
+        if !roster.permits(receiver) || !roster.permits_certificate(&page.sender_certificate) {
+            return Err(HistorySyncError::AuthenticationFailed);
+        }
+        self.import_page(receiver, store, page, now_unix)
+    }
+
     /// Authenticate, decrypt, validate, and atomically import the next page.
     ///
     /// Sequence state advances only after durable storage succeeds. Exact local
@@ -528,6 +546,25 @@ impl HistorySyncSender {
             next_sequence: 0,
             terminal_sent: false,
         })
+    }
+
+    /// Recheck both certified endpoints on every export.
+    ///
+    /// # Errors
+    /// Rejects a revocation even when the receiving offer predates it.
+    pub fn next_authorized_page(
+        &mut self,
+        roster: &crate::DeviceRoster,
+        source: &MlsDevice,
+        store: &dyn LocalKeyStore,
+        now_unix: i64,
+    ) -> Result<EncryptedHistorySyncPage, HistorySyncError> {
+        if !roster.permits(source)
+            || !roster.permits_certificate(&self.context.receiver_certificate)
+        {
+            return Err(HistorySyncError::AuthenticationFailed);
+        }
+        self.next_page(source, store, now_unix)
     }
 
     /// Encrypt and sign the next immutable snapshot page.

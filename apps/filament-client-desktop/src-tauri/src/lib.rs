@@ -17,10 +17,12 @@ use thiserror::Error;
 use url::Url;
 use zeroize::{Zeroize as _, Zeroizing};
 
+pub mod continuity;
 mod device_registry;
 mod native_api;
 mod native_gateway;
 mod platform_credential_store;
+pub mod release;
 mod runtime;
 mod session_store;
 mod tauri_host;

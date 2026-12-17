@@ -91,6 +91,9 @@ test("records bounded evidence for a living offline process", async () => {
 
 test("rejects a package process that exits during startup", async () => {
   const options = await fixture("process.exit(0);\n");
+  // Exercise the early-exit path without relying on Node cold-start time
+  // on a busy Mac. The measured executable is the same shell fixture.
+  if (platform === "macos") options.executableArgs = ["/usr/bin/true"];
   await assert.rejects(
     runDesktopPackageSmoke({
       platform,
