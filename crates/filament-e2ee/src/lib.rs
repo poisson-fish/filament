@@ -114,8 +114,8 @@ pub use identity::{
 };
 pub use keypackage::{
     generate_key_package_batch, generate_last_resort_key_package, key_package_hash,
-    GeneratedKeyPackage, KeyPackagePool, KeyPackagePoolEntry, MlsDevice, DEFAULT_BATCH_SIZE,
-    DEFAULT_MAX_POOL_SIZE,
+    DeviceCredentialPin, GeneratedKeyPackage, KeyPackagePool, KeyPackagePoolEntry, MlsDevice,
+    DEFAULT_BATCH_SIZE, DEFAULT_MAX_POOL_SIZE,
 };
 pub use keystore::{
     load_root_identity, persist_root_identity, InMemoryKeyStore, LocalKeyStore, LocalStoreId,

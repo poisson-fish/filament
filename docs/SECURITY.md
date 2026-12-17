@@ -112,6 +112,39 @@ No platform currently qualifies for protected guilds.
   including retries and ongoing media. Known revocation blocks affected uses
   immediately. A reconciliation deadline cannot extend freshness.
 
+### Phase 6C controls in the packaged client
+
+The [installed-package checks](../plans/PLAN_E2EE_HOSTILE_SERVER.md#6c--verify-executable-code-and-device-state)
+compare bounded file contents before and after launch. They run outside the
+application and grant no native authority. Independent release verification,
+continuous runtime enforcement and physical device tests remain open.
+
+The [native registry](../apps/filament-client-desktop/src-tauri/src/device_registry.rs)
+keeps up to 16 bindings in the existing 2 KiB platform credential. Version 3
+stores the root rotation sequence and the full SHA-256 digest of the existing
+MLS credential bytes, including both IDs, the certified signing key, root
+signature and root public key. Version 1 bindings migrate as established.
+Version 2 preserves its floor and explicit pending enrollments. A legacy
+record has no historical digest to check on first migration.
+
+The client pins the candidate before first publication or rotation. Until a
+rotation is resolved, the predecessor cannot resume work. One SQLCipher
+transaction conditionally consumes the exact retry record and installs the
+replacement root, MLS checkpoint, sequence and KeyPackage outbox. On restart,
+a pending rotation can resume with its pinned candidate or finish activation
+of the matching committed checkpoint after verifying the directory. A
+dual-signed successor observed elsewhere retires the local signer.
+
+Before mailbox and key work the host rechecks the binding, local signer, root
+chain, unique device IDs and signing keys. Before upload it also checks each
+KeyPackage with OpenMLS against the live credential and a corresponding
+unused private bundle. No new IPC, network endpoint, signed object or
+dependency was added.
+
+The platform record cannot prove directory freshness or prevent joint
+rollback of both stores. A server can hide a same-root revocation. Protected
+guilds still require independent evidence.
+
 ### Protocol Stack
 - Single vetted stack: MLS (RFC 9420) via OpenMLS for all E2EE domains — 1:1 DMs (2-member groups), group DMs, guild encrypted channels, and calls. No bespoke ratchets, key schedules, or parallel crypto stacks.
 - Baseline ciphersuite: `MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519` (0x0003).

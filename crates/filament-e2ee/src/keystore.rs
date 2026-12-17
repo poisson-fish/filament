@@ -212,6 +212,23 @@ pub trait LocalKeyStore: Send + Sync {
     /// Returns a limit or backend error without applying a partial batch.
     fn store_batch(&self, entries: Vec<(StoreKey, Vec<u8>)>) -> Result<(), KeyStoreError>;
 
+    /// Replace an exact pending record with a disjoint batch in one transaction.
+    /// A replay or a changed pending value must leave all records untouched.
+    ///
+    /// # Errors
+    /// Rejects unsupported backends, stale candidates and invalid batches.
+    fn consume_and_store(
+        &self,
+        _pending: &StoreKey,
+        _expected: &[u8],
+        mut entries: Vec<(StoreKey, Vec<u8>)>,
+    ) -> Result<(), KeyStoreError> {
+        for (_, value) in &mut entries {
+            value.zeroize();
+        }
+        Err(KeyStoreError::BackendError)
+    }
+
     /// Atomically insert records without changing any existing value.
     ///
     /// Exact existing records are accepted idempotently. If any key exists
@@ -317,33 +334,67 @@ impl Default for InMemoryKeyStore {
     }
 }
 
-impl LocalKeyStore for InMemoryKeyStore {
-    fn store(&self, key: StoreKey, value: Vec<u8>) -> Result<(), KeyStoreError> {
-        self.store_batch(vec![(key, value)])
-    }
-
-    fn store_batch(&self, entries: Vec<(StoreKey, Vec<u8>)>) -> Result<(), KeyStoreError> {
-        validate_store_batch(&entries)?;
+impl InMemoryKeyStore {
+    fn write_batch(
+        &self,
+        pending: Option<(&StoreKey, &[u8])>,
+        entries: Vec<(StoreKey, Vec<u8>)>,
+    ) -> Result<(), KeyStoreError> {
+        let validation = validate_store_batch(&entries).and_then(|()| {
+            if let Some((key, expected)) = pending {
+                validate_replacement(key, expected, &entries)?;
+            }
+            Ok(())
+        });
         let entries = entries
             .into_iter()
             .map(|(key, value)| (key, Zeroizing::new(value)))
             .collect::<Vec<_>>();
+        validation?;
         let mut data = self.data.lock().map_err(|_| KeyStoreError::BackendError)?;
+        if let Some((key, expected)) = pending {
+            if data.get(key).map(|value| value.as_slice()) != Some(expected) {
+                return Err(KeyStoreError::InvalidValue);
+            }
+        }
         let added = entries
             .iter()
             .filter(|(key, _)| !data.contains_key(key))
             .count();
         if data
             .len()
-            .checked_add(added)
+            .checked_sub(usize::from(pending.is_some()))
+            .and_then(|count| count.checked_add(added))
             .is_none_or(|count| count > MAX_STORE_ENTRIES)
         {
             return Err(KeyStoreError::LimitExceeded);
+        }
+        if let Some((key, _)) = pending {
+            data.remove(key);
         }
         for (key, value) in entries {
             data.insert(key, value);
         }
         Ok(())
+    }
+}
+
+impl LocalKeyStore for InMemoryKeyStore {
+    fn store(&self, key: StoreKey, value: Vec<u8>) -> Result<(), KeyStoreError> {
+        self.store_batch(vec![(key, value)])
+    }
+
+    fn store_batch(&self, entries: Vec<(StoreKey, Vec<u8>)>) -> Result<(), KeyStoreError> {
+        self.write_batch(None, entries)
+    }
+
+    fn consume_and_store(
+        &self,
+        pending: &StoreKey,
+        expected: &[u8],
+        entries: Vec<(StoreKey, Vec<u8>)>,
+    ) -> Result<(), KeyStoreError> {
+        self.write_batch(Some((pending, expected)), entries)
     }
 
     fn store_batch_if_absent_or_equal(
@@ -461,6 +512,20 @@ pub(crate) fn validate_remove_batch(keys: &[StoreKey]) -> Result<(), KeyStoreErr
     } else {
         Err(KeyStoreError::LimitExceeded)
     }
+}
+
+pub(crate) fn validate_replacement(
+    pending: &StoreKey,
+    expected: &[u8],
+    entries: &[(StoreKey, Vec<u8>)],
+) -> Result<(), KeyStoreError> {
+    if expected.is_empty()
+        || expected.len() > MAX_STORE_VALUE_BYTES
+        || entries.iter().any(|(key, _)| key == pending)
+    {
+        return Err(KeyStoreError::InvalidValue);
+    }
+    Ok(())
 }
 
 pub(crate) fn validate_store_batch(entries: &[(StoreKey, Vec<u8>)]) -> Result<(), KeyStoreError> {

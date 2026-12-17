@@ -26,6 +26,11 @@ no filesystem, shell, updater, opener, clipboard, or general network plugin.
   and launches those paths plus the AppImage with dead proxy endpoints. A
   bounded process-tree probe rejects early exit, output floods, or any network
   socket before emitting redacted launch evidence.
+- The [6C probes](../../plans/PLAN_E2EE_HOSTILE_SERVER.md#6c--verify-executable-code-and-device-state)
+  compare installed bytes with a separate build reference before and after
+  each observed launch. Manifest and launch evidence schema 2 keep local
+  execution `unqualified` and peer attestation `unreviewed`. No smoke
+  result authorizes access to keys.
 - The runtime stores one versioned, bounded access/refresh session record in
   the platform credential service under fixed native identifiers. Logout
   deletes that record idempotently; malformed stored records fail closed and
@@ -73,6 +78,20 @@ no filesystem, shell, updater, opener, clipboard, or general network plugin.
   in SQLCipher, publishes the certificate, and clears the outbox only after a
   confirmed idempotent upload. An account that already has devices remains
   pairing-gated; the runtime never creates a replacement root.
+- The native host pins the exact certified MLS identity in the platform
+  credential before publishing a first device. It checks that pin, the
+  account, root history and current directory before mailbox work,
+  replenishment and new rotations. An empty directory cannot reset an
+  established binding. Version 3 keeps the existing 16-account and 2 KiB
+  limits. It preserves version 2 rotation floors and treats version 1
+  bindings as established. Older clients reject the upgraded record.
+- A rotation pins the replacement before submission. While the outcome is
+  uncertain, normal work stops and only the matching candidate can retry.
+  SQLCipher consumes the retry record and commits the new identity in one
+  transaction. After a crash between that commit and platform confirmation,
+  startup checks the exact committed replacement before resuming. A queued
+  KeyPackage must match the live credential and have an unused private
+  bundle in its OpenMLS provider.
 - Encrypted-store readiness and public encryption settings are now backed by
   the authenticated native device. The destructive root-identity command now
   verifies the bounded public continuity chain, persists a replacement root,
@@ -171,16 +190,22 @@ accepted. The server origin is never selectable through IPC.
 Release bundles omit `--debug` and require the platform signing gates. No
 signing credentials belong in the repository.
 
-Run the bounded offline launch probe against an already-built desktop
-executable:
+Run the bounded offline launch probe on a separate copy of a desktop build.
+For the mounted macOS disk image, use the original app as the reference.
 
 ```bash
+mount="$(mktemp -d)"
+hdiutil attach -nobrowse -readonly -mountpoint "$mount" ../../target/debug/bundle/dmg/Filament_local.dmg
+trap 'hdiutil detach "$mount"' EXIT
 npm run smoke:desktop -- \
   --platform macos \
-  --executable ../../target/debug/bundle/macos/Filament.app/Contents/MacOS/filament \
+  --executable "$mount/Filament.app/Contents/MacOS/filament" \
+  --reference ../../target/debug/bundle/macos/Filament.app \
   --evidence ../../target/package-evidence/local-macos-launch.json
 ```
 
+For Debian and MSI, pass the uninstalled build executable as `--reference`.
+For AppImage, launch a separate copy and pass the original AppImage.
 Use `linux` or `windows` only on the matching host. The probe accepts only a
 regular executable, passes a minimal environment with dead proxy endpoints,
 samples the complete process group for network sockets, caps captured output,
@@ -225,8 +250,9 @@ credentials and provisioning profiles must never be copied into the source
 tree or local web bundle.
 
 Android and iOS both require signed arm64 device packages and physical
-device evidence for release. Simulator CI covers installation and launch
-only. Signing credentials stay in the protected release environment.
+device evidence for release. Simulator CI compares the installed iOS app
+tree or Android base APK at launch, restart and reinstall. Split APKs
+are outside this direct-install probe. Signing credentials stay in the protected release environment.
 Missing device evidence leaves the corresponding release gate open.
 
 ## Verified evidence

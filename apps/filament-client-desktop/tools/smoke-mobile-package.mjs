@@ -5,6 +5,7 @@ import { lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { measureInstallation } from "./verify-package.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -172,6 +173,7 @@ function rejectMobileCrashLog(raw) {
 
 async function observeAndroid({
   device,
+  verifyInstalled,
   observationMs,
   commandRunner,
   delayRunner,
@@ -179,6 +181,7 @@ async function observeAndroid({
   const adb = (stage, args, options) =>
     runCommand(commandRunner, stage, "adb", ["-s", device, ...args], options);
 
+  await verifyInstalled();
   await adb("log reset", ["logcat", "-c"]);
   await adb("package stop", ["shell", "am", "force-stop", APP_IDENTIFIER]);
   const resolved = await adb("activity resolution", [
@@ -192,8 +195,7 @@ async function observeAndroid({
   const component = resolved.stdout.trim();
   if (
     component.length > 256 ||
-    !component.startsWith(`${APP_IDENTIFIER}/`) ||
-    /[\r\n]/u.test(component)
+    !/^com\.filament\.desktop\/[.A-Za-z_][.A-Za-z0-9_]*$/u.test(component)
   ) {
     throw new Error("Android package activity is invalid");
   }
@@ -225,11 +227,13 @@ async function observeAndroid({
     initialPid,
   ]);
   rejectMobileCrashLog(`${logs.stdout}\n${logs.stderr}`);
+  await verifyInstalled();
   return initialPid;
 }
 
 async function smokeAndroid({
   packagePath,
+  expected,
   device,
   observationMs,
   commandRunner,
@@ -241,6 +245,22 @@ async function smokeAndroid({
   const serial = exactAndroidDevice(device);
   const adb = (stage, args, options) =>
     runCommand(commandRunner, stage, "adb", ["-s", serial, ...args], options);
+  const verifyInstalled = async () => {
+    const location = await adb("APK location", ["shell", "pm", "path", APP_IDENTIFIER]);
+    // Only the single, directly installed smoke APK is in scope. Never send
+    // arbitrary device output back through adb shell.
+    const match = /^package:(\/data\/app\/(?:~~[A-Za-z0-9_=-]{1,128}\/)?com\.filament\.desktop-[A-Za-z0-9_=-]{1,128}\/base\.apk)$/u
+      .exec(location.stdout.trim());
+    if (!match) throw new Error("unexpected Android installation layout");
+    const digest = await adb("APK measurement", ["shell", "sha256sum", match[1]]);
+    const fields = digest.stdout.trim().split(/[ \t]+/u);
+    if (fields.length !== 2 || fields[0] !== expected || fields[1] !== match[1]) {
+      throw new Error("installed APK differs from the build reference");
+    }
+  };
+  const observe = () => observeAndroid({
+    device: serial, verifyInstalled, observationMs, commandRunner, delayRunner,
+  });
 
   const state = await adb("device readiness", ["get-state"]);
   if (state.stdout.trim() !== "device") {
@@ -260,22 +280,24 @@ async function smokeAndroid({
 
   await adb("stale package removal", ["uninstall", APP_IDENTIFIER], { allowFailure: true });
   await adb("package installation", ["install", "--no-streaming", packagePath]);
-  await observeAndroid({ device: serial, observationMs, commandRunner, delayRunner });
-  await observeAndroid({ device: serial, observationMs, commandRunner, delayRunner });
+  await observe();
+  await observe();
 
   await adb("package uninstall", ["uninstall", APP_IDENTIFIER]);
   await adb("package reinstallation", ["install", "--no-streaming", packagePath]);
-  await observeAndroid({ device: serial, observationMs, commandRunner, delayRunner });
+  await observe();
   await adb("final package stop", ["shell", "am", "force-stop", APP_IDENTIFIER]);
 }
 
 async function observeIos({
   device,
+  verifyInstalled,
   observationMs,
   commandRunner,
   delayRunner,
   processAlive,
 }) {
+  await verifyInstalled();
   const launched = await runCommand(commandRunner, "package launch", "xcrun", [
     "simctl",
     "launch",
@@ -288,11 +310,13 @@ async function observeIos({
   if (!processAlive(pid)) {
     throw new Error("iOS package exited during observation");
   }
+  await verifyInstalled();
   return pid;
 }
 
 async function smokeIos({
   packagePath,
+  expected,
   device,
   observationMs,
   commandRunner,
@@ -305,36 +329,39 @@ async function smokeIos({
   const udid = exactIosDevice(device);
   const simctl = (stage, args, options) =>
     runCommand(commandRunner, stage, "xcrun", ["simctl", ...args], options);
+  const verifyInstalled = async () => {
+    const result = await simctl("app container", ["get_app_container", udid, APP_IDENTIFIER, "app"]);
+    const installed = result.stdout.trim();
+    try {
+      if (
+        !path.isAbsolute(installed) ||
+        !installed.endsWith(".app") ||
+        /[\r\n]/u.test(installed) ||
+        (await realpath(installed)) === packagePath ||
+        (await measureInstallation("ios", installed)) !== expected
+      ) {
+        throw new Error();
+      }
+    } catch {
+      // simctl paths can include simulator identifiers.
+      throw new Error("installed iOS app could not be matched to the build reference");
+    }
+  };
+  const observe = () => observeIos({
+    device: udid, verifyInstalled, observationMs, commandRunner, delayRunner, processAlive,
+  });
 
   await simctl("simulator readiness", ["bootstatus", udid, "-b"]);
   await simctl("stale package removal", ["uninstall", udid, APP_IDENTIFIER], {
     allowFailure: true,
   });
   await simctl("package installation", ["install", udid, packagePath]);
-  await observeIos({
-    device: udid,
-    observationMs,
-    commandRunner,
-    delayRunner,
-    processAlive,
-  });
-  await observeIos({
-    device: udid,
-    observationMs,
-    commandRunner,
-    delayRunner,
-    processAlive,
-  });
+  await observe();
+  await observe();
 
   await simctl("package uninstall", ["uninstall", udid, APP_IDENTIFIER]);
   await simctl("package reinstallation", ["install", udid, packagePath]);
-  const finalPid = await observeIos({
-    device: udid,
-    observationMs,
-    commandRunner,
-    delayRunner,
-    processAlive,
-  });
+  const finalPid = await observe();
   await simctl("final package stop", ["terminate", udid, APP_IDENTIFIER]);
   await delayRunner(250);
   if (processAlive(finalPid)) {
@@ -365,9 +392,11 @@ export async function runMobilePackageSmoke({
   validateObservationTime(observationMs);
   const canonicalPackage = await validatePackage(platform, packagePath);
   const canonicalEvidencePath = path.resolve(evidencePath);
+  const expected = await measureInstallation(platform, canonicalPackage);
 
   if (platform === "android") {
     await smokeAndroid({
+      expected,
       packagePath: canonicalPackage,
       device,
       observationMs,
@@ -376,6 +405,7 @@ export async function runMobilePackageSmoke({
     });
   } else {
     await smokeIos({
+      expected,
       packagePath: canonicalPackage,
       device,
       observationMs,
@@ -386,8 +416,12 @@ export async function runMobilePackageSmoke({
   }
 
   const evidence = {
-    schema_version: 1,
+    schema_version: 2,
     platform,
+    measured_scope: platform === "ios" ? "simulator_app_bundle" : "emulator_apk",
+    installed_sha256: expected,
+    local_execution: "unqualified",
+    peer_attestation: "unreviewed",
     package: path.basename(canonicalPackage),
     application_identifier: APP_IDENTIFIER,
     observation_ms: observationMs,

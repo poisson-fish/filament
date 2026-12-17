@@ -17,7 +17,10 @@ use rusqlite::{limits::Limit, params, Connection, OpenFlags, OptionalExtension a
 use zeroize::Zeroizing;
 
 use crate::{
-    keystore::{validate_backup_restore_batch, validate_remove_batch, validate_store_batch},
+    keystore::{
+        validate_backup_restore_batch, validate_remove_batch, validate_replacement,
+        validate_store_batch,
+    },
     KeyStoreError, LocalKeyStore, LocalStoreId, StoreKey, StoreKeyProvider, MAX_STORE_ENTRIES,
     MAX_STORE_KEY_BYTES, MAX_STORE_VALUE_BYTES, STORE_ENCRYPTION_KEY_BYTES,
 };
@@ -79,21 +82,36 @@ impl SqlCipherKeyStore {
             .lock()
             .map_err(|_| KeyStoreError::BackendError)
     }
-}
 
-impl LocalKeyStore for SqlCipherKeyStore {
-    fn store(&self, key: StoreKey, value: Vec<u8>) -> Result<(), KeyStoreError> {
-        self.store_batch(vec![(key, value)])
-    }
-
-    fn store_batch(&self, entries: Vec<(StoreKey, Vec<u8>)>) -> Result<(), KeyStoreError> {
-        validate_store_batch(&entries)?;
+    fn write_batch(
+        &self,
+        pending: Option<(&StoreKey, &[u8])>,
+        entries: Vec<(StoreKey, Vec<u8>)>,
+    ) -> Result<(), KeyStoreError> {
+        let validation = validate_store_batch(&entries).and_then(|()| {
+            if let Some((key, expected)) = pending {
+                validate_replacement(key, expected, &entries)?;
+            }
+            Ok(())
+        });
         let entries = entries
             .into_iter()
             .map(|(key, value)| (key, Zeroizing::new(value)))
             .collect::<Vec<_>>();
+        validation?;
         let mut connection = self.connection()?;
         let transaction = connection.transaction().map_err(map_backend_error)?;
+        if let Some((key, expected)) = pending {
+            let removed = transaction
+                .execute(
+                    "DELETE FROM local_secrets WHERE store_key = ?1 AND secret_value = ?2",
+                    params![key.as_str(), expected],
+                )
+                .map_err(map_backend_error)?;
+            if removed != 1 {
+                return Err(KeyStoreError::InvalidValue);
+            }
+        }
         for (key, value) in &entries {
             transaction
                 .execute(
@@ -106,6 +124,25 @@ impl LocalKeyStore for SqlCipherKeyStore {
         }
         transaction.commit().map_err(map_backend_error)?;
         Ok(())
+    }
+}
+
+impl LocalKeyStore for SqlCipherKeyStore {
+    fn store(&self, key: StoreKey, value: Vec<u8>) -> Result<(), KeyStoreError> {
+        self.store_batch(vec![(key, value)])
+    }
+
+    fn store_batch(&self, entries: Vec<(StoreKey, Vec<u8>)>) -> Result<(), KeyStoreError> {
+        self.write_batch(None, entries)
+    }
+
+    fn consume_and_store(
+        &self,
+        pending: &StoreKey,
+        expected: &[u8],
+        entries: Vec<(StoreKey, Vec<u8>)>,
+    ) -> Result<(), KeyStoreError> {
+        self.write_batch(Some((pending, expected)), entries)
     }
 
     fn store_batch_if_absent_or_equal(
@@ -534,6 +571,57 @@ mod tests {
         persist_root_identity(&store, key.clone(), &original).unwrap();
         let restored = load_root_identity(&store, &key).unwrap();
         assert_eq!(original.public_key_bytes(), restored.public_key_bytes());
+    }
+
+    #[test]
+    fn consuming_a_rotation_rolls_back_on_partial_failure_and_rejects_replay_after_reopen() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("device.db");
+        let provider = FixedKeyProvider::new(0x42);
+        let id = store_id();
+        let pending = StoreKey::pending_root_identity_rotation();
+        let root = StoreKey::root_identity();
+        let checkpoint = StoreKey::new("rotation:checkpoint").unwrap();
+        let batch = || vec![(root.clone(), vec![2]), (checkpoint.clone(), vec![3])];
+        {
+            let store = SqlCipherKeyStore::open(&path, &id, &provider).unwrap();
+            store
+                .store_batch(vec![(root.clone(), vec![1]), (pending.clone(), vec![4])])
+                .unwrap();
+            store
+                .connection()
+                .unwrap()
+                .execute_batch(
+                    "CREATE TEMP TRIGGER fail_checkpoint BEFORE INSERT ON local_secrets
+                 WHEN NEW.store_key = 'rotation:checkpoint'
+                 BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+                )
+                .unwrap();
+            assert!(store.consume_and_store(&pending, &[4], batch()).is_err());
+        }
+        {
+            let store = SqlCipherKeyStore::open(&path, &id, &provider).unwrap();
+            assert_eq!(
+                store.consume_and_store(&pending, &[5], batch()),
+                Err(KeyStoreError::InvalidValue)
+            );
+            assert_eq!(
+                store.consume_and_store(&pending, &[4], vec![(pending.clone(), vec![6])]),
+                Err(KeyStoreError::InvalidValue)
+            );
+            assert_eq!(store.load(&root).unwrap().as_slice(), [1]);
+            assert_eq!(store.load(&pending).unwrap().as_slice(), [4]);
+            assert!(!store.exists(&checkpoint).unwrap());
+            store.consume_and_store(&pending, &[4], batch()).unwrap();
+        }
+        let store = SqlCipherKeyStore::open(&path, &id, &provider).unwrap();
+        assert_eq!(
+            store.consume_and_store(&pending, &[4], vec![(root.clone(), vec![9])]),
+            Err(KeyStoreError::InvalidValue)
+        );
+        assert!(!store.exists(&pending).unwrap());
+        assert_eq!(store.load(&root).unwrap().as_slice(), [2]);
+        assert_eq!(store.load(&checkpoint).unwrap().as_slice(), [3]);
     }
 
     #[test]

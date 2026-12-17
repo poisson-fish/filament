@@ -7,9 +7,10 @@ release gates for packaged clients, encrypted messaging and calls. The
 evaluator and 6B timing examples run only in Rust tests. This document
 authorizes no wire, dependency, privilege or production capability changes.
 
-**Next change** — run the [6C platform probes](../docs/adr/0003-e2ee-roots-of-trust.md#platform-feasibility)
-for macOS, Windows, Linux, iOS and Android. All five targets are required.
-Keep production capabilities gated until each applicable review passes.
+**6C in progress.** The [first installed-package checks](#6c--verify-executable-code-and-device-state)
+cover build-to-install comparisons and local device continuity. All five
+targets still require independent execution evidence. Keep production
+capabilities gated until each applicable review passes.
 
 | Milestone | Reviewable result | Depends on |
 | --- | --- | --- |
@@ -123,6 +124,45 @@ and network isolation still need independent tests.
       domain separation, versions and test vectors before any signed object.
 
 ## 6C — Verify executable code and device state
+
+### Installed-client probe matrix · 2026-12-16
+
+The [package verifier](../apps/filament-client-desktop/tools/verify-package.mjs)
+and [CI jobs](../.github/workflows/ci.yml) compare installed bytes with build
+output before and after each observed launch. The probes limit each tree
+to 16,384 entries and each artifact to 1 GiB. The web build has separate
+limits of 4,096 files, 32 MiB per file and 128 MiB total. Its digest alone
+cannot prove which assets the webview used.
+
+| Required target | Probe in CI | Local result | Peer evidence still needed |
+| --- | --- | --- | --- |
+| macOS | Compare the mounted app tree on arm64 and x86-64. Change a sealed resource on a disposable ad hoc copy | Apple silicon debug build matched. Modified resource rejected. Intel and signed releases unavailable | Assess consumer and managed installations separately, including Intel coverage |
+| Windows | Compare the installed MSI host with the build executable | Windows 11 unavailable | Demonstrate how enforced application policy covers the running host, WebView2 and certified key |
+| Linux | Compare the installed Debian executable and a separate AppImage copy with their build references | Ubuntu 24.04 x86-64 host unavailable | Distinguish file measurements from enforcement, including absent TPM or policy |
+| iOS | Resolve and compare the installed simulator app tree across launch, restart and reinstall | No iOS SDK or signed physical-device run | Bind the challenged app instance to the certified MLS key and repeat after reinstall |
+| Android | Resolve a single installed base APK and check its digest across all three emulator launches | No attached device or signed arm64 run | Assess Play and direct distribution separately, including key custody and revocation |
+
+All local execution profiles remain **unqualified** and all peer policies
+**unreviewed**. No verifier measured continuous integrity, proved key
+denial or supplied a peer verdict. Simulator checks never satisfy the mobile
+release gates. See [ADR 0003](../docs/adr/0003-e2ee-roots-of-trust.md#platform-feasibility)
+for required OS, library, webview, signing and hardware probes.
+
+### Native device continuity · 2026-12-17
+
+The [shared host](../apps/filament-client-desktop/src-tauri/src/runtime.rs)
+pins the exact MLS credential and rotation sequence outside the database.
+Tests substitute a valid key at the same sequence, roll back the database
+and directory together, interrupt platform writes on both sides of a
+rotation and attempt to upload obsolete KeyPackages. A SQLCipher fault test
+reopens the database after a failed checkpoint write and verifies that the
+old state and retry record survived together.
+
+These checks cover the local signer while the platform binding survives.
+A server can still omit a same-root roster change. The client needs
+independent release and revocation evidence before protected admission.
+
+### Remaining implementation and qualification
 
 1. Extend [package verification](../apps/filament-client-desktop/tools/verify-package.mjs)
    and the native [runtime](../apps/filament-client-desktop/src-tauri/src/runtime.rs).

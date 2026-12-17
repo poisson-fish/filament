@@ -50,7 +50,9 @@ test("accepts exact Linux formats and emits deterministic evidence", async () =>
     architecture: "x86_64",
   });
 
-  assert.equal(manifest.schema_version, 1);
+  assert.equal(manifest.schema_version, 2);
+  assert.equal(manifest.local_execution, "unqualified");
+  assert.equal(manifest.peer_attestation, "unreviewed");
   assert.deepEqual(
     manifest.artifacts.map((artifact) => artifact.kind),
     ["deb", "appimage"],

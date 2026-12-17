@@ -2,7 +2,7 @@
 
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { lstat, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, opendir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -12,6 +12,7 @@ const MAX_WEB_BUNDLE_BYTES = 128 * 1024 * 1024;
 const MAX_WEB_ASSET_BYTES = 32 * 1024 * 1024;
 const MAX_INDEX_HTML_BYTES = 1024 * 1024;
 const MAX_ARTIFACT_BYTES = 1024 * 1024 * 1024;
+const MAX_TREE_ENTRIES = 16_384;
 const MIN_ARTIFACT_BYTES = 16;
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -125,9 +126,13 @@ async function regularFiles(root, { includeDirectories = false } = {}) {
   const pending = [root];
   while (pending.length > 0) {
     const current = pending.pop();
-    const entries = await readdir(current, { withFileTypes: true });
-    entries.sort((left, right) => left.name.localeCompare(right.name));
-    for (const entry of entries) {
+    for await (const entry of await opendir(current)) {
+      if (files.length + directories.length >= MAX_TREE_ENTRIES) {
+        fail("bundle entry count exceeds the hard limit");
+      }
+      if (/[\u0000-\u001f\u007f\\]/u.test(entry.name)) {
+        fail("invalid bundle entry name");
+      }
       const absolute = path.join(current, entry.name);
       const info = await lstat(absolute);
       if (info.isSymbolicLink()) {
@@ -148,11 +153,15 @@ async function regularFiles(root, { includeDirectories = false } = {}) {
   return includeDirectories ? { files, directories } : files;
 }
 
-async function sha256File(filename) {
+async function sha256File(filename, expectedBytes) {
   const digest = createHash("sha256");
+  let bytes = 0;
   for await (const chunk of createReadStream(filename)) {
+    bytes += chunk.length;
+    if (bytes > expectedBytes) fail("file grew during measurement");
     digest.update(chunk);
   }
+  if (bytes !== expectedBytes) fail("file shrank during measurement");
   return digest.digest("hex");
 }
 
@@ -225,7 +234,7 @@ async function verifyWebBundle(webDist) {
     records.push({
       path: relativePath,
       bytes: info.size,
-      sha256: await sha256File(filename),
+      sha256: await sha256File(filename, info.size),
     });
   }
 
@@ -264,7 +273,7 @@ async function directoryArtifactRecord(bundleRoot, artifact, kind, platform) {
       if (!relativeFiles.includes("Contents/Resources/THIRD_PARTY_NOTICES.txt")) {
         fail("macOS app is missing THIRD_PARTY_NOTICES.txt");
       }
-      if (!relativeFiles.some((filename) => filename.startsWith("Contents/MacOS/"))) {
+      if (!relativeFiles.includes("Contents/MacOS/filament")) {
         fail("macOS app is missing its native executable");
       }
     } else if (platform === "ios") {
@@ -299,7 +308,7 @@ async function directoryArtifactRecord(bundleRoot, artifact, kind, platform) {
     }
     digest.update(relative);
     digest.update("\0");
-    digest.update(await sha256File(filename));
+    digest.update(await sha256File(filename, info.size));
     digest.update("\n");
   }
   return {
@@ -311,16 +320,26 @@ async function directoryArtifactRecord(bundleRoot, artifact, kind, platform) {
 }
 
 async function fileArtifactRecord(bundleRoot, artifact, kind) {
-  const info = await stat(artifact);
-  if (info.size < MIN_ARTIFACT_BYTES || info.size > MAX_ARTIFACT_BYTES) {
+  const info = await lstat(artifact);
+  if (!info.isFile() || info.size < MIN_ARTIFACT_BYTES || info.size > MAX_ARTIFACT_BYTES) {
     fail(`artifact size is outside the hard limit: ${portableRelative(bundleRoot, artifact)}`);
   }
   return {
     path: portableRelative(bundleRoot, artifact),
     kind,
     bytes: info.size,
-    sha256: await sha256File(artifact),
+    sha256: await sha256File(artifact, info.size),
   };
+}
+
+// Diagnostic comparison only. A matching build artifact is not a release root.
+export async function measureInstallation(platform, artifact) {
+  const root = path.dirname(artifact);
+  const isBundle = platform === "ios" || platform === "macos";
+  const record = isBundle
+    ? await directoryArtifactRecord(root, artifact, "app", platform)
+    : await fileArtifactRecord(root, artifact, "file");
+  return record.sha256;
 }
 
 async function verifyArtifacts(platform, architecture, bundleRoot) {
@@ -364,14 +383,23 @@ async function verifyPackagingContracts(platform, architecture) {
     await readFile(path.join(PACKAGE_ROOT, "platform-support.json"), "utf8"),
   );
   if (
+    support?.schema_version !== 3 ||
+    support?.support_policy?.local_verification !== "required" ||
     support?.support_policy?.remote_application_code_allowed !== false ||
     support?.support_policy?.automatic_updates_enabled !== false
   ) {
-    fail("platform support contract must forbid remote code and automatic updates");
+    fail("platform support contract must require local verification and forbid remote code and automatic updates");
   }
   const target = support.targets?.find((candidate) => candidate.target === platform);
   if (!target || !target.architectures?.includes(architecture)) {
     fail("platform and architecture must match the reviewed support contract");
+  }
+  if (
+    target.requirement !== "required" ||
+    target.local_execution !== "unqualified" ||
+    target.peer_attestation !== "unreviewed"
+  ) {
+    fail("unexpected installed-client qualification policy");
   }
   const expectedFormats = PLATFORM_FORMATS[platform]?.map((format) => format.kind);
   if (JSON.stringify(target.package_formats) !== JSON.stringify(expectedFormats)) {
@@ -391,6 +419,8 @@ async function verifyPackagingContracts(platform, architecture) {
     fail("iOS minimum system version must remain 17.0");
   }
   return {
+    localExecution: target.local_execution,
+    peerAttestation: target.peer_attestation,
     remoteApplicationCodeAllowed: support.support_policy.remote_application_code_allowed,
     updateArtifactsEnabled: tauriConfig.bundle.createUpdaterArtifacts,
   };
@@ -409,9 +439,11 @@ export async function verifyPackage(options) {
   const artifacts = await verifyArtifacts(options.platform, options.architecture, bundleRoot);
   const webBundle = await verifyWebBundle(webDist);
   const manifest = {
-    schema_version: 1,
+    schema_version: 2,
     platform: options.platform,
     architecture: options.architecture,
+    local_execution: contracts.localExecution,
+    peer_attestation: contracts.peerAttestation,
     update_artifacts_enabled: contracts.updateArtifactsEnabled,
     remote_application_code_allowed: contracts.remoteApplicationCodeAllowed,
     artifacts,

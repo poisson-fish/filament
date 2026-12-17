@@ -229,6 +229,7 @@ jobs:
           xvfb-run -a npm --prefix apps/filament-client-desktop run smoke:desktop -- \
             --platform linux \
             --executable "$INSTALLED_EXECUTABLE" \
+            --reference "$GITHUB_WORKSPACE/target/debug/filament" \
             --evidence "$GITHUB_WORKSPACE/target/package-evidence/linux-x86_64/deb-launch.json"
 
       - name: Launch AppImage offline
@@ -238,10 +239,12 @@ jobs:
         run: |
           mapfile -t APPIMAGE_FILES < <(find "$GITHUB_WORKSPACE/target/debug/bundle/appimage" -maxdepth 1 -type f -name '*.AppImage' -print)
           test "${#APPIMAGE_FILES[@]}" -eq 1
-          chmod u+x "${APPIMAGE_FILES[0]}"
+          cp "${APPIMAGE_FILES[0]}" "$RUNNER_TEMP/Filament.AppImage"
+          chmod u+x "$RUNNER_TEMP/Filament.AppImage"
           xvfb-run -a npm --prefix apps/filament-client-desktop run smoke:desktop -- \
             --platform linux \
-            --executable "${APPIMAGE_FILES[0]}" \
+            --executable "$RUNNER_TEMP/Filament.AppImage" \
+            --reference "${APPIMAGE_FILES[0]}" \
             --evidence "$GITHUB_WORKSPACE/target/package-evidence/linux-x86_64/appimage-launch.json"
 
       - name: Upload verified Linux smoke artifacts
@@ -343,7 +346,21 @@ jobs:
           npm --prefix apps/filament-client-desktop run smoke:desktop --
           --platform macos
           --executable "$RUNNER_TEMP/filament-dmg/Filament.app/Contents/MacOS/filament"
+          --reference "$GITHUB_WORKSPACE/target/debug/bundle/macos/Filament.app"
           --evidence "$GITHUB_WORKSPACE/target/package-evidence/macos-${{ matrix.architecture }}/dmg-launch.json"
+
+      - name: Check the macOS resource seal on a disposable ad hoc copy
+        shell: bash
+        run: |
+          probe="$(mktemp -d "$RUNNER_TEMP/seal.XXXXXX")/Filament.app"
+          ditto "$RUNNER_TEMP/filament-dmg/Filament.app" "$probe"
+          codesign --force --sign - --options runtime --timestamp=none "$probe"
+          codesign --verify --deep --strict "$probe"
+          printf '\nprobe\n' >>"$probe/Contents/Resources/THIRD_PARTY_NOTICES.txt"
+          if codesign --verify --deep --strict "$probe"; then
+            echo "codesign accepted a modified resource"
+            exit 1
+          fi
 
       - name: Unmount packaged disk image
         if: always()
@@ -465,6 +482,7 @@ jobs:
           npm --prefix apps/filament-client-desktop run smoke:desktop --
           --platform windows
           --executable "$env:FILAMENT_INSTALLED_EXECUTABLE"
+          --reference "$env:GITHUB_WORKSPACE\target\debug\filament.exe"
           --evidence "$env:GITHUB_WORKSPACE\target\package-evidence\windows-x86_64\msi-launch.json"
 
       - name: Uninstall Windows package

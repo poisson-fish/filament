@@ -13,8 +13,8 @@ use filament_protocol::{
     RotateRootIdentityRequest, RotateRootIdentityResponse, MAX_KEYPACKAGE_BYTES,
     MAX_KEYPACKAGE_POOL_SIZE, MAX_ROOT_IDENTITY_ROTATIONS, ROOT_IDENTITY_ROTATION_PROTOCOL_VERSION,
 };
-use openmls::prelude::{KeyPackageIn, ProtocolVersion};
-use openmls_traits::OpenMlsProvider as _;
+use openmls::prelude::{KeyPackageBundle, KeyPackageIn, ProtocolVersion};
+use openmls_traits::{storage::StorageProvider as _, OpenMlsProvider as _};
 use serde::{Deserialize, Serialize};
 use tls_codec::Deserialize as _;
 use zeroize::{Zeroize, Zeroizing};
@@ -47,6 +47,7 @@ const ROTATION_SEQUENCE_BYTES: usize = size_of::<u64>();
 /// submitted repeatedly until the Delivery Service confirms the exact
 /// transition.
 pub struct PendingRootIdentityRotation {
+    encoded: Zeroizing<Vec<u8>>,
     request: RotateRootIdentityRequest,
     previous_root_key_pub: [u8; 32],
     replacement_root: RootIdentityKey,
@@ -76,8 +77,29 @@ impl PendingRootIdentityRotation {
         &self.request
     }
 
+    /// Native pin for the fully verified replacement device in this candidate.
+    #[must_use]
+    pub fn replacement_pin(&self) -> crate::DeviceCredentialPin {
+        self.replacement_device.credential_pin()
+    }
+
+    /// Check the exact local predecessor before resubmitting a restored rotation.
+    #[must_use]
+    pub fn matches_predecessor(
+        &self,
+        user_id: UserId,
+        device_id: DeviceId,
+        root: &[u8; 32],
+        sequence: u64,
+    ) -> bool {
+        self.replacement_device.user_id() == user_id
+            && self.replacement_device.device_id() == device_id
+            && self.previous_root_key_pub == *root
+            && self.request.expected_rotation_sequence == sequence
+    }
+
     /// Atomically adopt the confirmed replacement identity and fresh MLS
-    /// provider, then remove the encrypted retry record.
+    /// provider and consume the exact encrypted retry record in one transaction.
     ///
     /// Existing MLS groups are intentionally not copied: root rotation is a
     /// destructive recovery boundary and the replacement device must recover
@@ -107,22 +129,22 @@ impl PendingRootIdentityRotation {
             return Err(KeyStoreError::InvalidValue);
         }
         let root_secret = self.replacement_root.secret_bytes();
-        store.store_batch(vec![
-            (StoreKey::root_identity(), root_secret.to_vec()),
-            (StoreKey::mls_client_state(), self.checkpoint.to_vec()),
-            (
-                StoreKey::pending_keypackage_upload(),
-                self.pending_keypackages.to_vec(),
-            ),
-            (
-                StoreKey::root_identity_rotation_sequence(),
-                next_sequence.to_be_bytes().to_vec(),
-            ),
-        ])?;
-        let removed = store.remove_batch(&[StoreKey::pending_root_identity_rotation()])?;
-        if removed != 1 {
-            return Err(KeyStoreError::BackendError);
-        }
+        store.consume_and_store(
+            &StoreKey::pending_root_identity_rotation(),
+            &self.encoded,
+            vec![
+                (StoreKey::root_identity(), root_secret.to_vec()),
+                (StoreKey::mls_client_state(), self.checkpoint.to_vec()),
+                (
+                    StoreKey::pending_keypackage_upload(),
+                    self.pending_keypackages.to_vec(),
+                ),
+                (
+                    StoreKey::root_identity_rotation_sequence(),
+                    next_sequence.to_be_bytes().to_vec(),
+                ),
+            ],
+        )?;
         Ok(self.replacement_device)
     }
 }
@@ -520,7 +542,7 @@ pub fn prepare_pending_root_identity_rotation(
         StoreKey::pending_root_identity_rotation(),
         encoded.to_vec(),
     )])?;
-    decode_pending_root_identity_rotation(&encoded)
+    decode_pending_root_identity_rotation(encoded)
 }
 
 /// Restore and fully revalidate a pending destructive root rotation.
@@ -531,7 +553,7 @@ pub fn load_pending_root_identity_rotation(
     store: &dyn LocalKeyStore,
 ) -> Result<PendingRootIdentityRotation, KeyStoreError> {
     let encoded = store.load(&StoreKey::pending_root_identity_rotation())?;
-    decode_pending_root_identity_rotation(&encoded)
+    decode_pending_root_identity_rotation(encoded)
 }
 
 /// Persist the last authenticated root-rotation sequence.
@@ -618,13 +640,13 @@ pub fn persist_initial_device_bootstrap(
 }
 
 fn decode_pending_root_identity_rotation(
-    encoded: &[u8],
+    encoded: Zeroizing<Vec<u8>>,
 ) -> Result<PendingRootIdentityRotation, KeyStoreError> {
     if encoded.is_empty() || encoded.len() > MAX_STORE_VALUE_BYTES {
         return Err(KeyStoreError::InvalidValue);
     }
     let mut persisted: PersistedPendingRootIdentityRotation =
-        serde_json::from_slice(encoded).map_err(|_| KeyStoreError::InvalidValue)?;
+        serde_json::from_slice(&encoded).map_err(|_| KeyStoreError::InvalidValue)?;
     let result = (|| {
         let user_id =
             UserId::try_from(persisted.user_id.clone()).map_err(|_| KeyStoreError::InvalidValue)?;
@@ -671,7 +693,7 @@ fn decode_pending_root_identity_rotation(
         {
             return Err(KeyStoreError::InvalidValue);
         }
-        validate_keypackage_upload_for_device(
+        decode_keypackage_upload_for_device(
             &persisted.pending_keypackages,
             &replacement_state.device,
         )?;
@@ -686,6 +708,7 @@ fn decode_pending_root_identity_rotation(
             new_device_root_signature: persisted.new_device_root_signature.clone(),
         };
         Ok(PendingRootIdentityRotation {
+            encoded,
             request,
             previous_root_key_pub: proof.previous_root_key_pub,
             replacement_root,
@@ -738,10 +761,10 @@ pub(crate) fn decode_mls_client_state(encoded: &[u8]) -> Result<MlsClientState, 
     restored
 }
 
-fn validate_keypackage_upload_for_device(
+pub(crate) fn decode_keypackage_upload_for_device(
     encoded: &[u8],
     device: &MlsDevice,
-) -> Result<(), KeyStoreError> {
+) -> Result<PendingKeyPackageUpload, KeyStoreError> {
     let mut persisted: PersistedPendingKeyPackageUpload =
         serde_json::from_slice(encoded).map_err(|_| KeyStoreError::InvalidValue)?;
     let result = (|| {
@@ -761,17 +784,43 @@ fn validate_keypackage_upload_for_device(
                 != openmls::prelude::Ciphersuite::MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519
                 || validated.leaf_node().credential() != &expected.credential
                 || validated.leaf_node().signature_key() != &expected.signature_key
+                || validated.last_resort()
             {
                 return Err(KeyStoreError::InvalidValue);
             }
+            // A matching signer alone cannot establish that this checkpoint
+            // still holds the private bundle for a single-use package.
+            let reference = validated
+                .hash_ref(device.provider().crypto())
+                .map_err(|_| KeyStoreError::InvalidValue)?;
+            let bundle: KeyPackageBundle = device
+                .provider()
+                .storage()
+                .key_package(&reference)
+                .map_err(|_| KeyStoreError::BackendError)?
+                .ok_or(KeyStoreError::InvalidValue)?;
+            if bundle.key_package() != &validated {
+                return Err(KeyStoreError::InvalidValue);
+            }
         }
-        Ok(())
+        Ok(PendingKeyPackageUpload {
+            packages: persisted
+                .packages
+                .iter()
+                .map(|package| PendingKeyPackage {
+                    blob: package.blob.clone(),
+                    is_last_resort: package.is_last_resort,
+                })
+                .collect(),
+        })
     })();
     persisted.zeroize();
     result
 }
 
-/// Load and revalidate the exact KeyPackage upload outbox after restart.
+/// Load and revalidate the KeyPackage outbox against the durable MLS checkpoint.
+/// A live client should use [`crate::DurableMlsClient::pending_keypackage_upload`]
+/// to validate against its active device and unused private bundles.
 ///
 /// # Errors
 /// Returns [`KeyStoreError`] if the record is missing, corrupt, oversized, or
@@ -782,21 +831,11 @@ pub fn load_pending_keypackage_upload(
     store: &dyn LocalKeyStore,
 ) -> Result<PendingKeyPackageUpload, KeyStoreError> {
     let encoded = store.load(&StoreKey::pending_keypackage_upload())?;
-    let mut persisted: PersistedPendingKeyPackageUpload =
-        serde_json::from_slice(&encoded).map_err(|_| KeyStoreError::InvalidValue)?;
-    let result =
-        validate_persisted_pending_keypackages(&persisted).map(|()| PendingKeyPackageUpload {
-            packages: persisted
-                .packages
-                .iter()
-                .map(|package| PendingKeyPackage {
-                    blob: package.blob.clone(),
-                    is_last_resort: package.is_last_resort,
-                })
-                .collect(),
-        });
-    persisted.zeroize();
-    result
+    let checkpoint = load_mls_client_state(store).map_err(|error| match error {
+        KeyStoreError::NotFound => KeyStoreError::InvalidValue,
+        other => other,
+    })?;
+    decode_keypackage_upload_for_device(&encoded, &checkpoint.device)
 }
 
 /// Remove a confirmed KeyPackage upload outbox. Missing state is accepted so
@@ -1291,6 +1330,12 @@ mod tests {
 
         let pending = load_pending_root_identity_rotation(&store).unwrap();
         assert_eq!(pending.wire_request(), &request);
+        let public = root.public_key_bytes();
+        assert!(pending.matches_predecessor(user_id, device_id, &public, 0));
+        assert!(!pending.matches_predecessor(UserId::new(), device_id, &public, 0));
+        assert!(!pending.matches_predecessor(user_id, DeviceId::new(), &public, 0));
+        assert!(!pending.matches_predecessor(user_id, device_id, &[0; 32], 0));
+        assert!(!pending.matches_predecessor(user_id, device_id, &public, 1));
         let response = RotateRootIdentityResponse {
             protocol_version: ROOT_IDENTITY_ROTATION_PROTOCOL_VERSION,
             user_id: user_id.to_string(),
@@ -1302,7 +1347,38 @@ mod tests {
             deleted_keypackage_count: 2,
             rotated_at_unix: 500,
         };
+        let superseded = load_pending_root_identity_rotation(&store).unwrap();
+        let pin = pending.replacement_pin();
+        let key = StoreKey::pending_root_identity_rotation();
+        let saved = store.load(&key).unwrap();
+        store.store(key.clone(), vec![1]).unwrap();
+        assert!(matches!(
+            superseded.finish(&response, &store),
+            Err(KeyStoreError::InvalidValue)
+        ));
+        assert_eq!(store.load(&key).unwrap().as_slice(), [1]);
+        assert_eq!(load_root_identity_rotation_sequence(&store), Ok(0));
+        assert!(
+            load_mls_client_state(&store)
+                .unwrap()
+                .device
+                .credential_pin()
+                == device.credential_pin()
+        );
+        store.store(key, saved.to_vec()).unwrap();
+        let replay = load_pending_root_identity_rotation(&store).unwrap();
         pending.finish(&response, &store).unwrap();
+        assert!(matches!(
+            replay.finish(&response, &store),
+            Err(KeyStoreError::InvalidValue)
+        ));
+        assert!(
+            load_mls_client_state(&store)
+                .unwrap()
+                .device
+                .credential_pin()
+                == pin
+        );
 
         assert!(!store
             .exists(&StoreKey::pending_root_identity_rotation())

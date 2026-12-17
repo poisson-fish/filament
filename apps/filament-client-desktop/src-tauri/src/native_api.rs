@@ -8,8 +8,8 @@ use std::{collections::HashSet, io::Read as _, time::Duration};
 
 use filament_core::{DeviceCertificate, DeviceId, GroupId, UserId, Username};
 use filament_e2ee::{
-    verify_root_identity_rotation_chain, verify_root_identity_rotation_proof, AttachmentId,
-    EncryptedAttachment, MlsDevice, PendingKeyPackageUpload, RootIdentityRotationProof,
+    verify_root_identity_rotation_chain, AttachmentId, EncryptedAttachment, MlsDevice,
+    PendingKeyPackageUpload, RootIdentityRotationProof,
 };
 use filament_protocol::{
     AckE2eeAttachmentsRequest, AckE2eeAttachmentsResponse, AckE2eeCommitsRequest,
@@ -21,8 +21,8 @@ use filament_protocol::{
     PublishDeviceCertificateRequest, PublishDeviceCertificateResponse, PutE2eeAttachmentResponse,
     RootIdentityDirectoryResponse, RotateRootIdentityRequest, RotateRootIdentityResponse,
     UploadKeyPackagesRequest, UploadKeyPackagesResponse, E2EE_ATTACHMENT_CIPHERTEXT_BUCKETS,
-    MAX_E2EE_ATTACHMENT_BYTES, MAX_E2EE_COMMIT_MAILBOX_PAGE_SIZE, MAX_E2EE_MAILBOX_PAGE_SIZE,
-    MAX_E2EE_PROPOSAL_MAILBOX_PAGE_SIZE, MAX_ROOT_IDENTITY_ROTATIONS,
+    MAX_DEVICE_LIST_SIZE, MAX_E2EE_ATTACHMENT_BYTES, MAX_E2EE_COMMIT_MAILBOX_PAGE_SIZE,
+    MAX_E2EE_MAILBOX_PAGE_SIZE, MAX_E2EE_PROPOSAL_MAILBOX_PAGE_SIZE, MAX_ROOT_IDENTITY_ROTATIONS,
     ROOT_IDENTITY_ROTATION_PROTOCOL_VERSION,
 };
 use reqwest::{
@@ -857,33 +857,11 @@ pub(crate) fn verify_directory_device(
         .iter()
         .find(|entry| entry.device_id == device_id.to_string())
         .ok_or(NativeApiError::Rejected)?;
-    let signature_key: &[u8; 32] = entry
-        .device_signature_pubkey
-        .as_slice()
-        .try_into()
-        .map_err(|_| NativeApiError::Rejected)?;
-    let root_signature: &[u8; 64] = entry
-        .root_key_signature
-        .as_slice()
-        .try_into()
-        .map_err(|_| NativeApiError::Rejected)?;
-    let root_key: &[u8; 32] = entry
-        .root_key_pub
-        .as_slice()
-        .try_into()
-        .map_err(|_| NativeApiError::Rejected)?;
-    filament_e2ee::verify_device_certificate(
-        root_key,
-        user_id,
-        device_id,
-        signature_key,
-        root_signature,
-    )
-    .map_err(|_| NativeApiError::Rejected)?;
-    if root_key != expected_root
+    // The whole directory was already signature checked against expected_root.
+    if expected.user_id != response.user_id
+        || expected.device_id != entry.device_id
         || entry.device_signature_pubkey != expected.device_signature_pubkey
         || entry.root_key_signature != expected.root_key_signature
-        || entry.created_at_unix < 0
     {
         return Err(NativeApiError::Rejected);
     }
@@ -895,14 +873,19 @@ pub(crate) fn verify_directory_root(
     expected_root: &[u8; 32],
     response: &DeviceListResponse,
 ) -> Result<(), NativeApiError> {
-    if response.user_id != user_id.to_string() || response.devices.is_empty() {
+    if response.user_id != user_id.to_string()
+        || response.devices.is_empty()
+        || response.devices.len() > MAX_DEVICE_LIST_SIZE
+    {
         return Err(NativeApiError::Rejected);
     }
     let mut device_ids = HashSet::with_capacity(response.devices.len());
+    let mut device_keys = HashSet::with_capacity(response.devices.len());
     for entry in &response.devices {
         let device_id =
             DeviceId::try_from(entry.device_id.clone()).map_err(|_| NativeApiError::Rejected)?;
-        if !device_ids.insert(device_id)
+        if entry.device_id != device_id.to_string()
+            || !device_ids.insert(device_id)
             || entry.tombstoned_at_unix.is_some()
             || !(0..=253_402_300_799).contains(&entry.created_at_unix)
         {
@@ -923,7 +906,7 @@ pub(crate) fn verify_directory_root(
             .as_slice()
             .try_into()
             .map_err(|_| NativeApiError::Rejected)?;
-        if root_key != expected_root || entry.created_at_unix < 0 {
+        if root_key != expected_root || !device_keys.insert(signature_key) {
             return Err(NativeApiError::Rejected);
         }
         filament_e2ee::verify_device_certificate(
@@ -995,8 +978,7 @@ pub(crate) fn verify_root_identity_directory(
                 .try_into()
                 .map_err(|_| NativeApiError::Rejected)?,
         };
-        verify_root_identity_rotation_proof(user_id, &proof)
-            .map_err(|_| NativeApiError::Rejected)?;
+        // The chain verifier checks both signatures on every exact successor.
         proofs.push(proof);
     }
     if let Some(first) = proofs.first() {
@@ -1210,6 +1192,32 @@ mod tests {
         };
         assert_eq!(
             verify_directory_root(user_id, current.root_key_public(), &duplicate),
+            Err(NativeApiError::Rejected)
+        );
+    }
+
+    #[test]
+    fn distinct_certificates_cannot_reuse_a_device_signing_key() {
+        let user_id = UserId::new();
+        let root = RootIdentityKey::generate();
+        let current = MlsDevice::generate(user_id, DeviceId::new(), &root).unwrap();
+        let sibling = MlsDevice::generate(user_id, DeviceId::new(), &root).unwrap();
+        let mut response = DeviceListResponse {
+            user_id: user_id.to_string(),
+            devices: vec![device_info(&current), device_info(&sibling)],
+        };
+        verify_directory_root(user_id, current.root_key_public(), &response).unwrap();
+        let key = &current.certificate().device_signature_pubkey;
+        response.devices[1].device_signature_pubkey.clone_from(key);
+        response.devices[1].root_key_signature = root
+            .sign_device_certificate(
+                user_id,
+                sibling.device_id(),
+                key.as_slice().try_into().unwrap(),
+            )
+            .to_vec();
+        assert_eq!(
+            verify_directory_root(user_id, current.root_key_public(), &response),
             Err(NativeApiError::Rejected)
         );
     }

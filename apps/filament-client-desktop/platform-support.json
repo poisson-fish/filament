@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "reviewed_at": "2026-07-28",
   "review_interval_days": 180,
   "support_policy": {
@@ -7,6 +7,7 @@
     "minimum_os_change_notice_days": 180,
     "vendor_security_support_required": true,
     "remote_application_code_allowed": false,
+    "local_verification": "required",
     "automatic_updates_enabled": false,
     "media_default": "disabled_until_packaged_probe_passes"
   },
@@ -29,6 +30,8 @@
     {
       "target": "linux",
       "requirement": "required",
+      "local_execution": "unqualified",
+      "peer_attestation": "unreviewed",
       "minimum_os": "ubuntu_24_04_lts",
       "architectures": ["x86_64"],
       "package_formats": ["deb", "appimage"],
@@ -39,6 +42,8 @@
     {
       "target": "macos",
       "requirement": "required",
+      "local_execution": "unqualified",
+      "peer_attestation": "unreviewed",
       "minimum_os": "15.0",
       "architectures": ["aarch64", "x86_64"],
       "package_formats": ["app", "dmg"],
@@ -49,6 +54,8 @@
     {
       "target": "windows",
       "requirement": "required",
+      "local_execution": "unqualified",
+      "peer_attestation": "unreviewed",
       "minimum_os": "windows_11_vendor_supported",
       "architectures": ["x86_64"],
       "package_formats": ["msi"],
@@ -59,6 +66,8 @@
     {
       "target": "android",
       "requirement": "required",
+      "local_execution": "unqualified",
+      "peer_attestation": "unreviewed",
       "minimum_os": "api_33",
       "architectures": ["aarch64"],
       "package_formats": ["apk", "aab"],
@@ -69,6 +78,8 @@
     {
       "target": "ios",
       "requirement": "required",
+      "local_execution": "unqualified",
+      "peer_attestation": "unreviewed",
       "minimum_os": "17.0",
       "architectures": ["aarch64", "aarch64_simulator"],
       "package_formats": ["app", "ipa"],

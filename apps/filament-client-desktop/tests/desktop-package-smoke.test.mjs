@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -24,9 +24,28 @@ async function fixture(script) {
   const scriptPath = path.join(root, "fixture.mjs");
   const evidencePath = path.join(root, "evidence", "launch.json");
   await writeFile(scriptPath, script);
+  const node = await realpath(process.execPath);
+  const installed = path.join(root, "Installed.app");
+  let reference = node;
+  let executable = path.join(root, path.basename(node));
+  if (platform === "macos") {
+    reference = path.join(root, "Build.app");
+    executable = path.join(installed, "Contents", "MacOS", "filament");
+    await mkdir(path.dirname(executable), { recursive: true });
+    const resources = path.join(installed, "Contents", "Resources");
+    await mkdir(resources);
+    await writeFile(path.join(resources, "THIRD_PARTY_NOTICES.txt"), "notices");
+    // A relocated Node binary can lose its relative library paths on macOS.
+    await writeFile(executable, '#!/bin/sh\nexec "$@"\n', { mode: 0o700 });
+    await cp(installed, reference, { recursive: true });
+  } else {
+    await copyFile(node, executable);
+    await chmod(executable, 0o700);
+  }
   return {
-    executable: await realpath(process.execPath),
-    executableArgs: [scriptPath],
+    reference,
+    executable,
+    executableArgs: platform === "macos" ? [node, scriptPath, executable] : [scriptPath],
     evidencePath,
   };
 }
@@ -39,8 +58,13 @@ test("records bounded evidence for a living offline process", async () => {
     observationMs: 750,
   });
 
+  assert.match(evidence.installed_sha256, /^[0-9a-f]{64}$/u);
   assert.deepEqual(evidence, {
-    schema_version: 1,
+    schema_version: 2,
+    measured_scope: platform === "macos" ? "app_bundle" : "launch_file",
+    installed_sha256: evidence.installed_sha256,
+    local_execution: "unqualified",
+    peer_attestation: "unreviewed",
     platform,
     executable: path.basename(options.executable),
     observation_ms: 750,
@@ -100,4 +124,35 @@ test("rejects output floods without including process output in the error", asyn
       return true;
     },
   );
+});
+
+test("rejects a different installed host and a self-comparison before launch", async () => {
+  const options = await fixture("process.exit(0);");
+  const installed = platform === "macos"
+    ? path.resolve(options.executable, "../../..")
+    : options.executable;
+  await assert.rejects(
+    runDesktopPackageSmoke({ platform, ...options, reference: installed }),
+    /separate build reference/u,
+  );
+  await writeFile(options.executable, "altered executable".repeat(2), { flag: "a" });
+  await assert.rejects(
+    runDesktopPackageSmoke({ platform, ...options }),
+    /differs from the build reference/u,
+  );
+  await assert.rejects(readFile(options.evidencePath), { code: "ENOENT" });
+});
+
+test("rejects bundle resource changes during macOS observation", { skip: platform !== "macos" }, async () => {
+  const options = await fixture(`
+    import { writeFileSync } from "node:fs";
+    import path from "node:path";
+    writeFileSync(path.resolve(process.argv[2], "../../Resources/THIRD_PARTY_NOTICES.txt"), "changed");
+    setInterval(() => {}, 10_000);
+  `);
+  await assert.rejects(
+    runDesktopPackageSmoke({ platform, ...options, observationMs: 750 }),
+    /differs from the build reference/u,
+  );
+  await assert.rejects(readFile(options.evidencePath), { code: "ENOENT" });
 });

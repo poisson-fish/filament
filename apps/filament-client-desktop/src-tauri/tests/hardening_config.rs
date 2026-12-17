@@ -57,6 +57,7 @@ struct PlatformSupportPolicy {
     minimum_os_change_notice_days: u16,
     vendor_security_support_required: bool,
     remote_application_code_allowed: bool,
+    local_verification: String,
     automatic_updates_enabled: bool,
     media_default: String,
 }
@@ -79,6 +80,8 @@ struct PackagedRuntime {
 struct PackagedTarget {
     target: String,
     requirement: String,
+    local_execution: String,
+    peer_attestation: String,
     minimum_os: String,
     architectures: Vec<String>,
     package_formats: Vec<String>,
@@ -245,13 +248,14 @@ fn packaged_platform_contract_is_explicit_and_fail_closed() {
     let contract: PlatformSupportContract =
         serde_json::from_str(&raw).expect("platform support contract should be strict JSON");
 
-    assert_eq!(contract.schema_version, 2);
+    assert_eq!(contract.schema_version, 3);
     assert_eq!(contract.reviewed_at, "2026-07-28");
     assert!(contract.review_interval_days <= 180);
     assert_eq!(contract.support_policy.client_release_support_months, 12);
     assert!(contract.support_policy.minimum_os_change_notice_days >= 180);
     assert!(contract.support_policy.vendor_security_support_required);
     assert!(!contract.support_policy.remote_application_code_allowed);
+    assert_eq!(contract.support_policy.local_verification, "required");
     assert!(!contract.support_policy.automatic_updates_enabled);
     assert_eq!(
         contract.support_policy.media_default,
@@ -322,6 +326,8 @@ fn packaged_platform_contract_is_explicit_and_fail_closed() {
 
     for target in targets.values() {
         assert_eq!(target.requirement, "required", "{}", target.target);
+        assert_eq!(target.local_execution, "unqualified");
+        assert_eq!(target.peer_attestation, "unreviewed");
         assert_eq!(target.media, "disabled_until_packaged_probe_passes");
         assert!(!target.webview.is_empty());
     }
@@ -645,6 +651,9 @@ fn mobile_package_offline_launch_gate_is_bounded_and_redacted() {
         "MAX_CAPTURE_BYTES",
         "MAX_OBSERVATION_MS",
         "cmd\", \"connectivity\", \"airplane-mode\", \"enable",
+        "get_app_container",
+        "sha256sum",
+        "await verifyInstalled()",
         "uninstall_reinstall_launch: true",
         "native_startup_fail_closed: true",
         "offline_bundle_launch: true",
@@ -695,6 +704,9 @@ fn desktop_package_offline_launch_gate_is_bounded() {
         "MAX_CAPTURE_BYTES",
         "MAX_OBSERVATION_MS",
         "ENVIRONMENT_ALLOWLIST",
+        "measureInstallation",
+        "installed_sha256",
+        "--reference",
         "HTTP_PROXY: \"http://127.0.0.1:9\"",
         "desktop package opened a network socket during offline launch",
         "desktop package exited before the offline launch observation completed",
@@ -713,6 +725,7 @@ fn desktop_package_offline_launch_gate_is_bounded() {
         "Launch AppImage offline",
         "Mount packaged disk image",
         "Launch packaged macOS app offline",
+        "codesign --verify --deep --strict",
         "Install Windows package",
         "Launch installed Windows app offline",
         "run smoke:desktop --",

@@ -12,10 +12,12 @@
 //! - Pool size is capped at `MAX_POOL_SIZE` per device.
 //! - The server atomically decrements the pool on claim.
 
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::OpenMlsRustCrypto;
 use openmls_traits::signatures::Signer;
+use sha2::{Digest, Sha256};
 use tls_codec::Serialize;
 use zeroize::Zeroize;
 
@@ -33,6 +35,33 @@ const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_CHACHA20POLY13
 
 pub(crate) const DEVICE_CREDENTIAL_DOMAIN: &[u8] = b"filament:mls:device_credential:v1";
 pub(crate) type ProviderRecord = (Vec<u8>, Vec<u8>);
+
+/// Full SHA-256 fingerprint of the existing MLS BasicCredential identity.
+/// This is a native continuity check, never a proof of current authorization.
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct DeviceCredentialPin([u8; 32]);
+
+impl From<DeviceCredentialPin> for String {
+    fn from(pin: DeviceCredentialPin) -> Self {
+        URL_SAFE_NO_PAD.encode(pin.0)
+    }
+}
+
+impl TryFrom<String> for DeviceCredentialPin {
+    type Error = KeyStoreError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value.len() != 43 {
+            return Err(KeyStoreError::InvalidValue);
+        }
+        let mut bytes = [0; 32];
+        if URL_SAFE_NO_PAD.decode_slice(value.as_bytes(), &mut bytes) != Ok(32) {
+            return Err(KeyStoreError::InvalidValue);
+        }
+        Ok(Self(bytes))
+    }
+}
 
 /// Long-lived MLS state for one certified Filament device.
 ///
@@ -90,6 +119,19 @@ impl MlsDevice {
             user_id,
             device_id,
         })
+    }
+
+    /// Bind the user, device, signing key, certificate signature and root
+    /// using the same bytes that are carried by this device's MLS credential.
+    #[must_use]
+    pub fn credential_pin(&self) -> DeviceCredentialPin {
+        DeviceCredentialPin(
+            Sha256::digest(device_credential_bytes(
+                &self.certificate,
+                &self.root_key_pub,
+            ))
+            .into(),
+        )
     }
 
     /// Public device certificate bound into this device's MLS credential.
@@ -371,7 +413,6 @@ pub fn generate_last_resort_key_package(
 /// This should never panic as SHA-256 is infallible for byte slices.
 #[must_use]
 pub fn key_package_hash(blob: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(blob);
     let hash = hasher.finalize();
@@ -505,6 +546,33 @@ mod tests {
 
     fn test_device() -> MlsDevice {
         MlsDevice::generate(UserId::new(), DeviceId::new(), &RootIdentityKey::generate()).unwrap()
+    }
+
+    #[test]
+    fn credential_pin_is_canonical_and_changes_with_the_certified_key() {
+        let root = RootIdentityKey::generate();
+        let user = UserId::new();
+        let id = DeviceId::new();
+        let original = MlsDevice::generate(user, id, &root).unwrap();
+        let pin = original.credential_pin();
+        let encoded = String::from(pin);
+        assert_eq!(encoded.len(), 43);
+        assert!(DeviceCredentialPin::try_from(encoded.clone()).unwrap() == pin);
+        assert!(
+            MlsDevice::generate(user, id, &root)
+                .unwrap()
+                .credential_pin()
+                != pin
+        );
+        for invalid in [
+            encoded[..42].to_owned(),
+            format!("{encoded}="),
+            "/".repeat(43),
+            // The final two padding bits must be zero.
+            format!("{}B", &encoded[..42]),
+        ] {
+            assert!(DeviceCredentialPin::try_from(invalid).is_err());
+        }
     }
 
     #[test]

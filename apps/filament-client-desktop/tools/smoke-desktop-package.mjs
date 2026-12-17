@@ -7,6 +7,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { measureInstallation } from "./verify-package.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -65,13 +66,13 @@ function parseArguments(argv) {
     options[flag] = value;
   }
 
-  const allowed = new Set(["--platform", "--executable", "--evidence", "--observation-ms"]);
+  const allowed = new Set(["--platform", "--executable", "--reference", "--evidence", "--observation-ms"]);
   for (const flag of Object.keys(options)) {
     if (!allowed.has(flag)) {
       throw new Error(`unknown argument: ${flag}`);
     }
   }
-  for (const required of ["--platform", "--executable", "--evidence"]) {
+  for (const required of ["--platform", "--executable", "--reference", "--evidence"]) {
     if (!options[required]) {
       throw new Error(`missing required argument: ${required}`);
     }
@@ -96,6 +97,7 @@ function parseArguments(argv) {
   return {
     platform: options["--platform"],
     executable: path.resolve(options["--executable"]),
+    reference: path.resolve(options["--reference"]),
     evidencePath: path.resolve(options["--evidence"]),
     observationMs,
   };
@@ -133,6 +135,31 @@ async function validateExecutable(executable) {
     throw new Error("desktop smoke executable must resolve to a regular file");
   }
   return canonical;
+}
+
+async function installationProbe(platform, executable, reference) {
+  let installed = executable;
+  if (platform === "macos") {
+    installed = path.resolve(executable, "../../..");
+    if (
+      !installed.endsWith(".app") ||
+      path.join(installed, "Contents", "MacOS", "filament") !== executable
+    ) {
+      throw new Error("expected the installed Filament app executable");
+    }
+  }
+  const source = await lstat(reference, { bigint: true });
+  const target = await lstat(installed, { bigint: true });
+  if (source.dev === target.dev && source.ino === target.ino) {
+    throw new Error("desktop smoke requires a separate build reference");
+  }
+  const expected = await measureInstallation(platform, reference);
+  return async () => {
+    if ((await measureInstallation(platform, installed)) !== expected) {
+      throw new Error("installed desktop package differs from the build reference");
+    }
+    return expected;
+  };
 }
 
 function appendBounded(state, chunk) {
@@ -258,6 +285,7 @@ async function terminate(child, platform) {
 export async function runDesktopPackageSmoke({
   platform,
   executable,
+  reference,
   evidencePath,
   observationMs = 8_000,
   executableArgs = [],
@@ -277,6 +305,8 @@ export async function runDesktopPackageSmoke({
   const requestedExecutable = path.resolve(executable);
   const canonicalEvidencePath = path.resolve(evidencePath);
   const canonicalExecutable = await validateExecutable(requestedExecutable);
+  const compare = await installationProbe(platform, canonicalExecutable, reference);
+  const digest = await compare();
 
   const stdout = { bytes: 0, exceeded: false };
   const stderr = { bytes: 0, exceeded: false };
@@ -322,9 +352,17 @@ export async function runDesktopPackageSmoke({
       throw new Error("desktop package exited before the offline launch observation completed");
     }
 
+    await compare();
+    if (earlyExit !== null || stdout.exceeded || stderr.exceeded) {
+      throw new Error("desktop package failed during the final measurement");
+    }
     const evidence = {
-      schema_version: 1,
+      schema_version: 2,
       platform,
+      measured_scope: platform === "macos" ? "app_bundle" : "launch_file",
+      installed_sha256: digest,
+      local_execution: "unqualified",
+      peer_attestation: "unreviewed",
       executable: path.basename(canonicalExecutable),
       observation_ms: observationMs,
       process_alive: true,

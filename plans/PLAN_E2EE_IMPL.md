@@ -10,10 +10,9 @@
 ## Next work — 2026-12-16
 
 Use the [hostile-server implementation plan](PLAN_E2EE_HOSTILE_SERVER.md)
-for the remaining Phase 6 work. Start 6C with the
-[installed-client probes](../docs/adr/0003-e2ee-roots-of-trust.md#platform-feasibility)
-on macOS, Windows, Linux, iOS and Android. Record peer evidence coverage
-independently from local execution integrity.
+for the remaining Phase 6 work. Continue the [6C platform probes](PLAN_E2EE_HOSTILE_SERVER.md#6c--verify-executable-code-and-device-state)
+with independently verified releases and signed device builds. Record peer
+evidence coverage independently from local execution integrity.
 The dated implementation notes below describe the current server-led
 reconciliation path. Production use requires independent client verification
 of running code, authority, membership and freshness.
@@ -1539,6 +1538,62 @@ gateway manifest parity and 32 selected web and package policy tests passed.
 The audit and deny reports matched 6A exactly. The unchanged lockfile still
 has 41 reported vulnerabilities and the advisory gate remains open. This
 run provides no installed-device, attestation or downgrade evidence.
+
+### Phase 6C — Installed package comparisons and device continuity
+
+The [probe matrix](PLAN_E2EE_HOSTILE_SERVER.md#6c--verify-executable-code-and-device-state)
+records what each job measures and which targets were unavailable locally.
+On 2026-12-16 an Apple-silicon debug build launched from a read-only DMG.
+Its app tree matched the build before and after eight seconds with zero
+observed network sockets. The probe rejected a changed resource before
+launch. Strict `codesign` verification rejected the original linker-signed
+development bundle. On a disposable copy with an ad hoc resource seal,
+strict verification passed before modification and rejected the changed
+resource. Neither copy qualifies for protected guilds.
+
+The [native binding record](../apps/filament-client-desktop/src-tauri/src/device_registry.rs)
+distinguishes retryable enrollment from confirmed devices and retains a
+rotation floor separately from SQLCipher. The host rechecks the exact
+certificate, binding and root chain before sync, key replenishment and
+new rotations. No new wire object, crypto dependency or privileged command
+was introduced. Signed device histories, release trust anchors, runtime
+integrity enforcement and independent freshness remain open.
+
+**Local verification on 2026-12-16.** The locked workspace run passed 944
+tests and ignored three benchmarks. Both PostgreSQL E2EE suites ran on an
+isolated PostgreSQL 16 instance. All 22 package tests and 15 selected web
+tests passed, along with formatting, Clippy, gateway manifest parity and
+`cargo vet`. The unchanged lockfile still reports 41 vulnerabilities.
+`cargo deny` passed bans, licenses and sources and failed advisories.
+
+#### Device continuity and rotation recovery · 2026-12-17
+
+The native registry now pins the exact certified device before publication
+and the replacement before rotation. Version 3 fits all 16 full fingerprints
+inside the original 2 KiB budget. It retains legacy rotation floors. An
+older client fails closed on the upgraded record.
+
+The [rotation transaction](../crates/filament-e2ee/src/persistence.rs)
+consumes the exact pending record together with replacement of the root,
+MLS provider, sequence and upload outbox. Tests cover failed registry writes,
+a lost server reply, substitution of another valid candidate and a crash
+after SQL commit. The host validates each queued KeyPackage against the
+active signer and its unused private bundle. The [remaining risks](../docs/THREAT_MODEL.md#phase-6c-evidence-and-residual-risks)
+include rollback of both stores and hidden roster changes.
+
+**Local verification on 2026-12-17.** The locked workspace run passed 951
+tests with three ignored benchmarks, including successful PostgreSQL 16
+integration tests. A final rerun of both affected crates passed 266 tests,
+including one additional first-publication recovery case. All 22 package
+tests and 15 selected web tests passed. Formatting, Clippy and `cargo vet`
+passed. The unchanged lockfile still reports 41 vulnerabilities. The
+advisory gates failed while bans, licenses and sources passed.
+
+The rebuilt Apple silicon debug app matched its read-only mounted copy
+before and after an eight-second launch. The probe saw no network sockets
+and rejected a modified resource. Strict `codesign` rejected the unsealed
+debug build. A disposable ad hoc seal passed before modification and failed
+afterward. These observations qualify no release or platform.
 
 ### Implemented Increments — Confidentiality Boundary and Atomic Bootstrap
 

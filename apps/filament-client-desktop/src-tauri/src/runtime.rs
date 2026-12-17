@@ -16,35 +16,35 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use filament_core::{DeviceId, UserId};
+use filament_core::{DeviceCertificate, DeviceId, UserId};
 use filament_e2ee::{
     clear_pending_keypackage_upload, confirm_attachment_acknowledgment, confirm_attachment_upload,
     confirm_commit_acknowledgment, confirm_message_acknowledgment, confirm_proposal_acknowledgment,
     confirmed_attachment_upload, finalize_confirmed_attachment_upload, generate_key_package_batch,
-    generate_last_resort_key_package, load_mls_client_state, load_pending_keypackage_upload,
-    load_pending_root_identity_rotation, load_root_identity, load_root_identity_rotation_sequence,
-    pending_attachment_acknowledgment, pending_attachment_downloads, pending_attachment_upload,
-    pending_commit_acknowledgment, pending_message_acknowledgment, pending_proposal_acknowledgment,
-    persist_downloaded_attachment, persist_initial_device_bootstrap,
-    persist_root_identity_rotation_sequence, policy_reconciliation_status,
-    prepare_pending_root_identity_rotation, purge_expired_attachment_upload,
-    purge_expired_attachments, purge_expired_messages, ConversationAudience,
-    DurableAttachmentError, DurableMailboxError, DurableMlsClient, KeyStoreError, LocalKeyStore,
-    LocalStoreId, MailboxConversationRoute, MlsDevice, PolicyReconciliationTiming, RootIdentityKey,
-    StoreKey, DEFAULT_BATCH_SIZE,
+    generate_last_resort_key_package, load_mls_client_state, load_pending_root_identity_rotation,
+    load_root_identity, load_root_identity_rotation_sequence, pending_attachment_acknowledgment,
+    pending_attachment_downloads, pending_attachment_upload, pending_commit_acknowledgment,
+    pending_message_acknowledgment, pending_proposal_acknowledgment, persist_downloaded_attachment,
+    persist_initial_device_bootstrap, persist_root_identity_rotation_sequence,
+    policy_reconciliation_status, prepare_pending_root_identity_rotation,
+    purge_expired_attachment_upload, purge_expired_attachments, purge_expired_messages,
+    ConversationAudience, DeviceCredentialPin, DurableAttachmentError, DurableMailboxError,
+    DurableMlsClient, KeyStoreError, LocalKeyStore, LocalStoreId, MailboxConversationRoute,
+    MlsClientState, MlsDevice, PolicyReconciliationTiming, RootIdentityKey, StoreKey,
+    DEFAULT_BATCH_SIZE,
 };
 use filament_protocol::{
-    RotateRootIdentityResponse, MAX_E2EE_COMMIT_MAILBOX_PAGE_SIZE, MAX_E2EE_MAILBOX_PAGE_SIZE,
-    MAX_E2EE_PROPOSAL_MAILBOX_PAGE_SIZE,
+    DeviceListResponse, RotateRootIdentityResponse, MAX_E2EE_COMMIT_MAILBOX_PAGE_SIZE,
+    MAX_E2EE_MAILBOX_PAGE_SIZE, MAX_E2EE_PROPOSAL_MAILBOX_PAGE_SIZE,
 };
 use tauri::ipc::InvokeBody;
 use tauri::Manager as _;
 
 use crate::{
-    device_registry::{DeviceRegistry, DeviceRegistryError, OsDeviceRegistry},
+    device_registry::{DeviceRegistry, DeviceRegistryError, Enrollment, OsDeviceRegistry},
     native_api::{
-        verify_directory_device, verify_directory_root, verify_root_identity_directory,
-        NativeApiError, NativeEnrollmentApi, ReqwestNativeEnrollmentApi,
+        verify_directory_device, verify_root_identity_directory, NativeApiError,
+        NativeEnrollmentApi, ReqwestNativeEnrollmentApi,
     },
     native_gateway::{
         decode_gateway_wake, DeviceDirectoryWake, GatewayWake, GatewayWakeQueue, GatewayWork,
@@ -180,8 +180,9 @@ impl ProductionDesktopBackend {
         session: &StoredSession,
         user_id: UserId,
         device_id: DeviceId,
-        store: &Arc<dyn LocalKeyStore>,
-    ) -> Result<(), DesktopCommandBackendError> {
+        enrollment: Enrollment,
+        store: Arc<dyn LocalKeyStore>,
+    ) -> Result<ActiveE2eeState, DesktopCommandBackendError> {
         let root_exists = store
             .exists(&StoreKey::root_identity())
             .map_err(|error| map_keystore_error(&error))?;
@@ -192,6 +193,9 @@ impl ProductionDesktopBackend {
             return Err(DesktopCommandBackendError::Rejected);
         }
         if !root_exists {
+            if enrollment != Enrollment::Pending {
+                return Err(DesktopCommandBackendError::Rejected);
+            }
             let directory = self
                 .api
                 .list_devices(&session.access_token, user_id)
@@ -199,33 +203,51 @@ impl ProductionDesktopBackend {
             if !directory.devices.is_empty() {
                 return Err(DesktopCommandBackendError::Rejected);
             }
-            return self.bootstrap_first_device(session, user_id, device_id, store);
+            Self::prepare_first_device(user_id, device_id, store.as_ref())?;
         }
 
-        self.reconcile_pending_rotation(session, store.as_ref())?;
-        let root = load_root_identity(store.as_ref(), &StoreKey::root_identity())
-            .map_err(|error| map_keystore_error(&error))?;
-        let state =
-            load_mls_client_state(store.as_ref()).map_err(|error| map_keystore_error(&error))?;
-        if state.device.user_id() != user_id
-            || state.device.device_id() != device_id
-            || state.device.root_key_public() != &root.public_key_bytes()
+        let mut enrollment = enrollment;
+        if self
+            .reconcile_pending_rotation(session, user_id, device_id, store.as_ref())?
+            .is_some()
         {
-            return Err(DesktopCommandBackendError::Rejected);
+            enrollment = self.enrollment_for(user_id, device_id)?;
+        }
+        let (root, state) = Self::load_bound_state(user_id, device_id, store.as_ref())?;
+        let pin = state.device.credential_pin();
+        let stored = Self::local_sequence(store.as_ref())?;
+        match enrollment {
+            Enrollment::Pending if stored.unwrap_or(0) == 0 => {
+                enrollment =
+                    self.transition(user_id, device_id, enrollment, Enrollment::Publishing(pin))?;
+            }
+            Enrollment::Publishing(expected) if expected == pin && stored.unwrap_or(0) == 0 => {}
+            Enrollment::Legacy(floor) if stored.unwrap_or(0) >= floor => {}
+            // A crash after SQL commit may leave the exact candidate awaiting activation.
+            Enrollment::Active(n, expected) | Enrollment::Rotating(n, expected)
+                if stored == Some(n) && expected == pin => {}
+            _ => return Err(DesktopCommandBackendError::Rejected),
         }
         let mut directory = self
             .api
             .list_devices(&session.access_token, user_id)
             .map_err(map_native_api_error)?;
         if directory.devices.is_empty() {
+            if enrollment != Enrollment::Publishing(pin) {
+                return Err(DesktopCommandBackendError::Rejected);
+            }
             self.api
                 .publish_device(&session.access_token, &state.device)
                 .map_err(map_native_api_error)?;
+            enrollment =
+                self.transition(user_id, device_id, enrollment, Enrollment::Active(0, pin))?;
             directory = self
                 .api
                 .list_devices(&session.access_token, user_id)
                 .map_err(map_native_api_error)?;
         }
+        let sequence =
+            self.authenticated_sequence(session, user_id, device_id, &root, stored, enrollment)?;
         verify_directory_device(
             user_id,
             device_id,
@@ -234,16 +256,78 @@ impl ProductionDesktopBackend {
             &directory,
         )
         .map_err(map_native_api_error)?;
-        self.ensure_authenticated_rotation_sequence(session, user_id, &root, store.as_ref())?;
-        self.flush_pending_keypackages(session, device_id, store.as_ref())
+        if stored.is_none() {
+            persist_root_identity_rotation_sequence(store.as_ref(), sequence)
+                .map_err(|error| map_keystore_error(&error))?;
+        }
+        self.transition(
+            user_id,
+            device_id,
+            enrollment,
+            Enrollment::Active(sequence, pin),
+        )?;
+        let active = ActiveE2eeState::new(store, state, sequence);
+        self.flush_pending_keypackages(session, &active)?;
+        Ok(active)
     }
 
-    fn bootstrap_first_device(
+    fn enrollment_for(
         &self,
-        session: &StoredSession,
         user_id: UserId,
         device_id: DeviceId,
-        store: &Arc<dyn LocalKeyStore>,
+    ) -> Result<Enrollment, DesktopCommandBackendError> {
+        self.device_registry
+            .binding_for(user_id)
+            .map_err(map_device_registry_error)?
+            .filter(|binding| binding.device_id == device_id)
+            .map(|binding| binding.enrollment)
+            .ok_or(DesktopCommandBackendError::Rejected)
+    }
+
+    fn transition(
+        &self,
+        user_id: UserId,
+        device_id: DeviceId,
+        expected: Enrollment,
+        next: Enrollment,
+    ) -> Result<Enrollment, DesktopCommandBackendError> {
+        self.device_registry
+            .transition(user_id, device_id, expected, next)
+            .map_err(map_device_registry_error)?;
+        Ok(next)
+    }
+
+    fn load_bound_state(
+        user_id: UserId,
+        device_id: DeviceId,
+        store: &dyn LocalKeyStore,
+    ) -> Result<(RootIdentityKey, MlsClientState), DesktopCommandBackendError> {
+        let root = load_root_identity(store, &StoreKey::root_identity())
+            .map_err(|error| map_keystore_error(&error))?;
+        let state = load_mls_client_state(store).map_err(|error| map_keystore_error(&error))?;
+        if state.device.user_id() != user_id
+            || state.device.device_id() != device_id
+            || state.device.root_key_public() != &root.public_key_bytes()
+        {
+            return Err(DesktopCommandBackendError::Rejected);
+        }
+        Ok((root, state))
+    }
+
+    fn local_sequence(
+        store: &dyn LocalKeyStore,
+    ) -> Result<Option<u64>, DesktopCommandBackendError> {
+        match load_root_identity_rotation_sequence(store) {
+            Ok(sequence) => Ok(Some(sequence)),
+            Err(KeyStoreError::NotFound) => Ok(None),
+            Err(error) => Err(map_keystore_error(&error)),
+        }
+    }
+
+    fn prepare_first_device(
+        user_id: UserId,
+        device_id: DeviceId,
+        store: &dyn LocalKeyStore,
     ) -> Result<(), DesktopCommandBackendError> {
         let root = RootIdentityKey::generate();
         let device = MlsDevice::generate(user_id, device_id, &root)
@@ -254,48 +338,35 @@ impl ProductionDesktopBackend {
             generate_last_resort_key_package(&device)
                 .map_err(|_| DesktopCommandBackendError::Unavailable)?,
         );
-        persist_initial_device_bootstrap(store.as_ref(), &root, &device, &packages)
-            .map_err(|error| map_keystore_error(&error))?;
-        self.api
-            .publish_device(&session.access_token, &device)
-            .map_err(map_native_api_error)?;
-        self.flush_pending_keypackages(session, device_id, store.as_ref())?;
-        let directory = self
-            .api
-            .list_devices(&session.access_token, user_id)
-            .map_err(map_native_api_error)?;
-        verify_directory_device(
-            user_id,
-            device_id,
-            device.certificate(),
-            device.root_key_public(),
-            &directory,
-        )
-        .map_err(map_native_api_error)?;
-        self.ensure_authenticated_rotation_sequence(session, user_id, &root, store.as_ref())?;
-        Ok(())
+        persist_initial_device_bootstrap(store, &root, &device, &packages)
+            .map_err(|error| map_keystore_error(&error))
     }
 
     fn flush_pending_keypackages(
         &self,
         session: &StoredSession,
-        device_id: DeviceId,
-        store: &dyn LocalKeyStore,
-    ) -> Result<(), DesktopCommandBackendError> {
-        let pending = match load_pending_keypackage_upload(store) {
-            Ok(pending) => pending,
-            Err(KeyStoreError::NotFound) => return Ok(()),
-            Err(error) => return Err(map_keystore_error(&error)),
+        active: &ActiveE2eeState,
+    ) -> Result<bool, DesktopCommandBackendError> {
+        let store = active.store.as_ref();
+        let Some(pending) = active
+            .mailbox
+            .pending_keypackage_upload(store)
+            .map_err(map_durable_mailbox_error)?
+        else {
+            return Ok(false);
         };
         self.api
-            .upload_keypackages(&session.access_token, device_id, &pending)
+            .upload_keypackages(&session.access_token, active.device_id, &pending)
             .map_err(map_native_api_error)?;
-        clear_pending_keypackage_upload(store).map_err(|error| map_keystore_error(&error))
+        clear_pending_keypackage_upload(store).map_err(|error| map_keystore_error(&error))?;
+        Ok(true)
     }
 
     fn reconcile_pending_rotation(
         &self,
         session: &StoredSession,
+        user_id: UserId,
+        device_id: DeviceId,
         store: &dyn LocalKeyStore,
     ) -> Result<Option<RotateRootIdentityResponse>, DesktopCommandBackendError> {
         let pending = match load_pending_root_identity_rotation(store) {
@@ -303,28 +374,103 @@ impl ProductionDesktopBackend {
             Err(KeyStoreError::NotFound) => return Ok(None),
             Err(error) => return Err(map_keystore_error(&error)),
         };
+        let request = pending.wire_request();
+        let sequence = load_root_identity_rotation_sequence(store)
+            .map_err(|error| map_keystore_error(&error))?;
+        let (root, state) = Self::load_bound_state(user_id, device_id, store)?;
+        if !pending.matches_predecessor(user_id, device_id, &root.public_key_bytes(), sequence) {
+            return Err(DesktopCommandBackendError::Rejected);
+        }
+        let enrollment = self.enrollment_for(user_id, device_id)?;
+        let pin = pending.replacement_pin();
+        let next = sequence
+            .checked_add(1)
+            .ok_or(DesktopCommandBackendError::Rejected)?;
+        let rotating = Enrollment::Rotating(next, pin);
+        match enrollment {
+            Enrollment::Active(n, expected)
+                if sequence == n && state.device.credential_pin() == expected => {}
+            Enrollment::Legacy(floor) if sequence >= floor => {}
+            existing if existing == rotating => {}
+            _ => return Err(DesktopCommandBackendError::Rejected),
+        }
+        // Once the request can reach the server, even restoring the entire
+        // predecessor database must not make its signer eligible again.
+        self.transition(user_id, device_id, enrollment, rotating)?;
         let response = self
             .api
-            .rotate_root_identity(&session.access_token, pending.wire_request())
+            .rotate_root_identity(&session.access_token, request)
             .map_err(map_native_api_error)?;
         pending
             .finish(&response, store)
             .map_err(|error| map_keystore_error(&error))?;
+        self.transition(user_id, device_id, rotating, Enrollment::Active(next, pin))?;
         Ok(Some(response))
     }
 
-    fn ensure_authenticated_rotation_sequence(
+    fn rotate_active_device(
+        &self,
+        session: &StoredSession,
+        active: &ActiveE2eeState,
+    ) -> Result<(RotateRootIdentityResponse, ActiveE2eeState), DesktopCommandBackendError> {
+        let store = active.store.as_ref();
+        if store
+            .exists(&StoreKey::pending_root_identity_rotation())
+            .map_err(|error| map_keystore_error(&error))?
+        {
+            if self
+                .api
+                .current_user(&session.access_token)
+                .map_err(map_native_api_error)?
+                != active.user_id
+                || load_root_identity_rotation_sequence(store)
+                    .map_err(|error| map_keystore_error(&error))?
+                    != active.rotation_sequence
+            {
+                return Err(DesktopCommandBackendError::Rejected);
+            }
+            let root = load_root_identity(store, &StoreKey::root_identity())
+                .map_err(|error| map_keystore_error(&error))?;
+            if root.public_key_bytes() != active.root_public {
+                return Err(DesktopCommandBackendError::Rejected);
+            }
+        } else {
+            self.verify_active_device(session, active)?;
+            let root = load_root_identity(store, &StoreKey::root_identity())
+                .map_err(|error| map_keystore_error(&error))?;
+            prepare_pending_root_identity_rotation(
+                store,
+                active.user_id,
+                active.device_id,
+                active.rotation_sequence,
+                &root,
+            )
+            .map_err(|error| map_keystore_error(&error))?;
+        }
+        let response = self
+            .reconcile_pending_rotation(session, active.user_id, active.device_id, store)?
+            .ok_or(DesktopCommandBackendError::Rejected)?;
+        let state = load_mls_client_state(store).map_err(|error| map_keystore_error(&error))?;
+        let replacement =
+            ActiveE2eeState::new(active.store.clone(), state, response.rotation_sequence);
+        self.verify_active_device(session, &replacement)?;
+        if let Err(DesktopCommandBackendError::Rejected) =
+            self.flush_pending_keypackages(session, &replacement)
+        {
+            return Err(DesktopCommandBackendError::Rejected);
+        }
+        Ok((response, replacement))
+    }
+
+    fn authenticated_sequence(
         &self,
         session: &StoredSession,
         user_id: UserId,
+        device_id: DeviceId,
         root: &RootIdentityKey,
-        store: &dyn LocalKeyStore,
+        stored_sequence: Option<u64>,
+        enrollment: Enrollment,
     ) -> Result<u64, DesktopCommandBackendError> {
-        let stored_sequence = match load_root_identity_rotation_sequence(store) {
-            Ok(sequence) => Some(sequence),
-            Err(KeyStoreError::NotFound) => None,
-            Err(error) => return Err(map_keystore_error(&error)),
-        };
         let directory = self
             .api
             .root_identity(&session.access_token, user_id)
@@ -336,63 +482,30 @@ impl ProductionDesktopBackend {
             &directory,
         )
         .map_err(map_native_api_error)?;
-        if stored_sequence.is_none() {
-            persist_root_identity_rotation_sequence(store, sequence)
-                .map_err(|error| map_keystore_error(&error))?;
+        // A valid successor proves continuity but retires this signer's root.
+        if stored_sequence.is_some_and(|local| local != sequence) {
+            // Remember the authenticated successor even when the operator
+            // later replays the entire previously valid directory.
+            self.transition(
+                user_id,
+                device_id,
+                enrollment,
+                Enrollment::Retired(sequence),
+            )?;
+            return Err(DesktopCommandBackendError::Rejected);
         }
         Ok(sequence)
     }
 
     fn settings_snapshot(
         &self,
-        session: &StoredSession,
         active: &ActiveE2eeState,
+        directory: DeviceListResponse,
     ) -> Result<EncryptionSettingsSnapshot, DesktopCommandBackendError> {
-        let root = load_root_identity(active.store.as_ref(), &StoreKey::root_identity())
-            .map_err(|error| map_keystore_error(&error))?;
-        let root_public = root.public_key_bytes();
-        let rotation_sequence = self.ensure_authenticated_rotation_sequence(
-            session,
-            active.user_id,
-            &root,
-            active.store.as_ref(),
-        )?;
-        let directory = self
-            .api
-            .list_devices(&session.access_token, active.user_id)
-            .map_err(map_native_api_error)?;
-        verify_directory_root(active.user_id, &root_public, &directory)
-            .map_err(map_native_api_error)?;
         let mut devices = Vec::with_capacity(directory.devices.len());
         for entry in directory.devices {
             let device_id = DeviceId::try_from(entry.device_id)
                 .map_err(|_| DesktopCommandBackendError::Rejected)?;
-            let signature_key: &[u8; 32] = entry
-                .device_signature_pubkey
-                .as_slice()
-                .try_into()
-                .map_err(|_| DesktopCommandBackendError::Rejected)?;
-            let signature: &[u8; 64] = entry
-                .root_key_signature
-                .as_slice()
-                .try_into()
-                .map_err(|_| DesktopCommandBackendError::Rejected)?;
-            let entry_root: &[u8; 32] = entry
-                .root_key_pub
-                .as_slice()
-                .try_into()
-                .map_err(|_| DesktopCommandBackendError::Rejected)?;
-            if entry_root != &root_public {
-                return Err(DesktopCommandBackendError::Rejected);
-            }
-            filament_e2ee::verify_device_certificate(
-                entry_root,
-                active.user_id,
-                device_id,
-                signature_key,
-                signature,
-            )
-            .map_err(|_| DesktopCommandBackendError::Rejected)?;
             devices.push(
                 EncryptionSettingsDevice::new(
                     device_id,
@@ -436,8 +549,8 @@ impl ProductionDesktopBackend {
             );
         }
         EncryptionSettingsSnapshot::new(
-            &root_public,
-            rotation_sequence,
+            &active.root_public,
+            active.rotation_sequence,
             devices,
             false,
             policy_reconciliations,
@@ -449,7 +562,8 @@ impl ProductionDesktopBackend {
         &self,
         session: &StoredSession,
         active: &ActiveE2eeState,
-    ) -> Result<(), DesktopCommandBackendError> {
+    ) -> Result<DeviceListResponse, DesktopCommandBackendError> {
+        self.check_active_binding(active)?;
         let user_id = self
             .api
             .current_user(&session.access_token)
@@ -461,12 +575,24 @@ impl ProductionDesktopBackend {
             .map_err(|error| map_keystore_error(&error))?;
         let state = load_mls_client_state(active.store.as_ref())
             .map_err(|error| map_keystore_error(&error))?;
-        if state.device.user_id() != active.user_id
-            || state.device.device_id() != active.device_id
-            || state.device.root_key_public() != &root.public_key_bytes()
+        if state.device.certificate() != &active.certificate
+            || state.device.root_key_public() != &active.root_public
+            || root.public_key_bytes() != active.root_public
         {
             return Err(DesktopCommandBackendError::Rejected);
         }
+        let stored = Self::local_sequence(active.store.as_ref())?;
+        if stored != Some(active.rotation_sequence) {
+            return Err(DesktopCommandBackendError::Rejected);
+        }
+        self.authenticated_sequence(
+            session,
+            user_id,
+            active.device_id,
+            &root,
+            stored,
+            active.enrollment(),
+        )?;
         let directory = self
             .api
             .list_devices(&session.access_token, active.user_id)
@@ -474,20 +600,48 @@ impl ProductionDesktopBackend {
         verify_directory_device(
             active.user_id,
             active.device_id,
-            state.device.certificate(),
-            state.device.root_key_public(),
+            &active.certificate,
+            &active.root_public,
             &directory,
         )
         .map_err(map_native_api_error)?;
+        Ok(directory)
+    }
+
+    fn check_active_binding(
+        &self,
+        active: &ActiveE2eeState,
+    ) -> Result<(), DesktopCommandBackendError> {
+        let enrollment = self.enrollment_for(active.user_id, active.device_id)?;
+        if enrollment != active.enrollment() && !matches!(enrollment, Enrollment::Rotating(..)) {
+            return Err(DesktopCommandBackendError::Rejected);
+        }
+        if active
+            .store
+            .exists(&StoreKey::pending_root_identity_rotation())
+            .map_err(|error| map_keystore_error(&error))?
+        {
+            // Only the exact durable retry may proceed while rotation is pending.
+            return Err(DesktopCommandBackendError::Unavailable);
+        }
+        if enrollment != active.enrollment() {
+            return Err(DesktopCommandBackendError::Rejected);
+        }
         Ok(())
     }
 
-    fn clear_active_after_rejection(
+    fn verified_session(
         &self,
         active: &mut Option<ActiveE2eeState>,
-        result: Result<(), DesktopCommandBackendError>,
-    ) -> Result<(), DesktopCommandBackendError> {
-        if result == Err(DesktopCommandBackendError::Rejected) {
+    ) -> Result<(StoredSession, DeviceListResponse), DesktopCommandBackendError> {
+        let current = active
+            .as_ref()
+            .ok_or(DesktopCommandBackendError::Unavailable)?;
+        let result = self.load_valid_session().and_then(|session| {
+            self.verify_active_device(&session, current)
+                .map(|directory| (session, directory))
+        });
+        if matches!(result, Err(DesktopCommandBackendError::Rejected)) {
             *active = None;
             self.gateway_lifecycle.advance();
         }
@@ -503,26 +657,12 @@ impl ProductionDesktopBackend {
         if active.is_none() {
             return Ok(BackgroundSyncOutcome::Idle);
         }
-        let session = match self.load_valid_session() {
-            Ok(session) => session,
-            Err(error) => {
-                return self
-                    .clear_active_after_rejection(&mut active, Err(error))
-                    .map(|()| BackgroundSyncOutcome::Idle);
-            }
-        };
-        let validation = self.verify_active_device(
-            &session,
-            active
-                .as_ref()
-                .ok_or(DesktopCommandBackendError::Unavailable)?,
-        );
-        self.clear_active_after_rejection(&mut active, validation)?;
+        let (session, _) = self.verified_session(&mut active)?;
         let active = active
             .as_mut()
             .ok_or(DesktopCommandBackendError::Unavailable)?;
         self.synchronize_mailboxes(&session, active)?;
-        self.flush_pending_keypackages(&session, active.device_id, active.store.as_ref())?;
+        self.flush_pending_keypackages(&session, active)?;
         Ok(BackgroundSyncOutcome::Synchronized)
     }
 
@@ -540,16 +680,7 @@ impl ProductionDesktopBackend {
         if wake.user_id != current.user_id {
             return Err(DesktopCommandBackendError::Rejected);
         }
-        let session = match self.load_valid_session() {
-            Ok(session) => session,
-            Err(error) => {
-                return self
-                    .clear_active_after_rejection(&mut active, Err(error))
-                    .map(|()| BackgroundSyncOutcome::Idle);
-            }
-        };
-        let validation = self.verify_active_device(&session, current);
-        self.clear_active_after_rejection(&mut active, validation)?;
+        self.verified_session(&mut active)?;
         Ok(BackgroundSyncOutcome::Synchronized)
     }
 
@@ -561,18 +692,10 @@ impl ProductionDesktopBackend {
             .active
             .lock()
             .map_err(|_| DesktopCommandBackendError::Unavailable)?;
-        let Some(active) = active.as_mut() else {
+        let Some(current) = active.as_ref() else {
             return Ok(BackgroundSyncOutcome::Idle);
         };
-        let session = self.load_valid_session()?;
-        let user_id = self
-            .api
-            .current_user(&session.access_token)
-            .map_err(map_native_api_error)?;
-        if user_id != active.user_id {
-            return Err(DesktopCommandBackendError::Rejected);
-        }
-        let route = active
+        let route = current
             .mailbox
             .mailbox_routes()
             .map_err(map_durable_mailbox_error)?
@@ -581,6 +704,10 @@ impl ProductionDesktopBackend {
         let Some(route) = route else {
             return Ok(BackgroundSyncOutcome::Idle);
         };
+        let (session, _) = self.verified_session(&mut active)?;
+        let active = active
+            .as_mut()
+            .ok_or(DesktopCommandBackendError::Unavailable)?;
         self.synchronize_group_mailboxes(&session, active, &route)?;
         Ok(BackgroundSyncOutcome::Synchronized)
     }
@@ -593,28 +720,19 @@ impl ProductionDesktopBackend {
             .active
             .lock()
             .map_err(|_| DesktopCommandBackendError::Unavailable)?;
-        let Some(active) = active.as_mut() else {
-            return Ok(BackgroundSyncOutcome::Idle);
-        };
-        if wake.device_id != active.device_id {
+        if active
+            .as_ref()
+            .is_none_or(|current| current.device_id != wake.device_id)
+        {
             return Ok(BackgroundSyncOutcome::Idle);
         }
-        let session = self.load_valid_session()?;
-        let user_id = self
-            .api
-            .current_user(&session.access_token)
-            .map_err(map_native_api_error)?;
-        if user_id != active.user_id {
-            return Err(DesktopCommandBackendError::Rejected);
-        }
+        let (session, _) = self.verified_session(&mut active)?;
+        let active = active
+            .as_mut()
+            .ok_or(DesktopCommandBackendError::Unavailable)?;
 
-        match load_pending_keypackage_upload(active.store.as_ref()) {
-            Ok(_) => {
-                self.flush_pending_keypackages(&session, active.device_id, active.store.as_ref())?;
-                return Ok(BackgroundSyncOutcome::Synchronized);
-            }
-            Err(KeyStoreError::NotFound) => {}
-            Err(error) => return Err(map_keystore_error(&error)),
+        if self.flush_pending_keypackages(&session, active)? {
+            return Ok(BackgroundSyncOutcome::Synchronized);
         }
 
         let missing = wake
@@ -628,7 +746,7 @@ impl ProductionDesktopBackend {
             .mailbox
             .prepare_keypackage_replenishment(active.store.as_ref(), missing)
             .map_err(map_durable_mailbox_error)?;
-        self.flush_pending_keypackages(&session, active.device_id, active.store.as_ref())?;
+        self.flush_pending_keypackages(&session, active)?;
         Ok(BackgroundSyncOutcome::Synchronized)
     }
 
@@ -1170,6 +1288,7 @@ impl DesktopCommandBackend for ProductionDesktopBackend {
             .lock()
             .map_err(|_| DesktopCommandBackendError::Unavailable)?;
         if active.is_some() {
+            self.verified_session(&mut active)?;
             return Ok(store_status());
         }
         let session = self.load_valid_session()?;
@@ -1177,12 +1296,12 @@ impl DesktopCommandBackend for ProductionDesktopBackend {
             .api
             .current_user(&session.access_token)
             .map_err(map_native_api_error)?;
-        let device_id = if let Some(device_id) = self
+        let (device_id, enrollment) = if let Some(binding) = self
             .device_registry
-            .device_for(user_id)
+            .binding_for(user_id)
             .map_err(map_device_registry_error)?
         {
-            device_id
+            (binding.device_id, binding.enrollment)
         } else {
             let directory = self
                 .api
@@ -1195,18 +1314,11 @@ impl DesktopCommandBackend for ProductionDesktopBackend {
             self.device_registry
                 .bind(user_id, device_id)
                 .map_err(map_device_registry_error)?;
-            device_id
+            (device_id, Enrollment::Pending)
         };
         let store = self.open_store(user_id, device_id)?;
-        self.initialize_existing_or_pending(&session, user_id, device_id, &store)?;
-        let mut initialized = ActiveE2eeState {
-            user_id,
-            device_id,
-            mailbox: DurableMlsClient::load(store.as_ref())
-                .map_err(|error| map_keystore_error(&error))?,
-            store,
-            mailbox_route_offset: 0,
-        };
+        let mut initialized =
+            self.initialize_existing_or_pending(&session, user_id, device_id, enrollment, store)?;
         self.synchronize_mailboxes(&session, &mut initialized)?;
         *active = Some(initialized);
         self.gateway_lifecycle.advance();
@@ -1214,39 +1326,31 @@ impl DesktopCommandBackend for ProductionDesktopBackend {
     }
 
     fn read_e2ee_store_status(&self) -> Result<E2eeStoreStatus, DesktopCommandBackendError> {
-        if self
+        let guard = self
             .active
             .lock()
-            .map_err(|_| DesktopCommandBackendError::Unavailable)?
-            .is_some()
-        {
-            Ok(store_status())
-        } else {
-            Err(DesktopCommandBackendError::Unavailable)
-        }
+            .map_err(|_| DesktopCommandBackendError::Unavailable)?;
+        let active = guard
+            .as_ref()
+            .ok_or(DesktopCommandBackendError::Unavailable)?;
+        self.check_active_binding(active)?;
+        Ok(store_status())
     }
 
     fn read_encryption_settings(
         &self,
     ) -> Result<EncryptionSettingsSnapshot, DesktopCommandBackendError> {
-        let session = self.load_valid_session()?;
         let mut active = self
             .active
             .lock()
             .map_err(|_| DesktopCommandBackendError::Unavailable)?;
+        let (session, directory) = self.verified_session(&mut active)?;
         let active = active
             .as_mut()
             .ok_or(DesktopCommandBackendError::Unavailable)?;
-        let user_id = self
-            .api
-            .current_user(&session.access_token)
-            .map_err(map_native_api_error)?;
-        if user_id != active.user_id {
-            return Err(DesktopCommandBackendError::Rejected);
-        }
         self.synchronize_mailboxes(&session, active)?;
-        self.flush_pending_keypackages(&session, active.device_id, active.store.as_ref())?;
-        self.settings_snapshot(&session, active)
+        self.flush_pending_keypackages(&session, active)?;
+        self.settings_snapshot(active, directory)
     }
 
     fn rotate_root_identity(
@@ -1256,76 +1360,70 @@ impl DesktopCommandBackend for ProductionDesktopBackend {
         request
             .validate()
             .map_err(|_| DesktopCommandBackendError::Rejected)?;
-        let session = self.load_valid_session()?;
-        let mut active = self
+        let mut guard = self
             .active
             .lock()
             .map_err(|_| DesktopCommandBackendError::Unavailable)?;
-        let active = active
-            .as_mut()
+        let active = guard
+            .as_ref()
             .ok_or(DesktopCommandBackendError::Unavailable)?;
-        let user_id = self
-            .api
-            .current_user(&session.access_token)
-            .map_err(map_native_api_error)?;
-        if user_id != active.user_id {
-            return Err(DesktopCommandBackendError::Rejected);
+        let result = self
+            .load_valid_session()
+            .and_then(|session| self.rotate_active_device(&session, active));
+        match result {
+            Ok((response, replacement)) => {
+                *guard = Some(replacement);
+                self.gateway_lifecycle.advance();
+                Ok(response)
+            }
+            Err(error) => {
+                // A transport failure may leave a retryable signed request. Never
+                // keep the old mailbox after adopting a new durable checkpoint.
+                let pending = active
+                    .store
+                    .exists(&StoreKey::pending_root_identity_rotation());
+                if error == DesktopCommandBackendError::Rejected || pending != Ok(true) {
+                    *guard = None;
+                    self.gateway_lifecycle.advance();
+                }
+                Err(error)
+            }
         }
-        if let Some(response) = self.reconcile_pending_rotation(&session, active.store.as_ref())? {
-            active.mailbox = DurableMlsClient::load(active.store.as_ref())
-                .map_err(|error| map_keystore_error(&error))?;
-            active.mailbox_route_offset = 0;
-            let _ =
-                self.flush_pending_keypackages(&session, active.device_id, active.store.as_ref());
-            return Ok(response);
-        }
-        let root = load_root_identity(active.store.as_ref(), &StoreKey::root_identity())
-            .map_err(|error| map_keystore_error(&error))?;
-        let state = load_mls_client_state(active.store.as_ref())
-            .map_err(|error| map_keystore_error(&error))?;
-        if state.device.user_id() != active.user_id
-            || state.device.device_id() != active.device_id
-            || state.device.root_key_public() != &root.public_key_bytes()
-        {
-            return Err(DesktopCommandBackendError::Rejected);
-        }
-        let sequence = self.ensure_authenticated_rotation_sequence(
-            &session,
-            active.user_id,
-            &root,
-            active.store.as_ref(),
-        )?;
-        let pending = prepare_pending_root_identity_rotation(
-            active.store.as_ref(),
-            active.user_id,
-            active.device_id,
-            sequence,
-            &root,
-        )
-        .map_err(|error| map_keystore_error(&error))?;
-        let response = self
-            .api
-            .rotate_root_identity(&session.access_token, pending.wire_request())
-            .map_err(map_native_api_error)?;
-        pending
-            .finish(&response, active.store.as_ref())
-            .map_err(|error| map_keystore_error(&error))?;
-        active.mailbox = DurableMlsClient::load(active.store.as_ref())
-            .map_err(|error| map_keystore_error(&error))?;
-        active.mailbox_route_offset = 0;
-        let _ = self.flush_pending_keypackages(&session, active.device_id, active.store.as_ref());
-        Ok(response)
     }
 }
 
 type Clock = dyn Fn() -> Result<i64, DesktopCommandBackendError> + Send + Sync;
 
 struct ActiveE2eeState {
+    pin: DeviceCredentialPin,
+    certificate: DeviceCertificate,
+    root_public: [u8; 32],
+    rotation_sequence: u64,
     user_id: UserId,
     device_id: DeviceId,
     store: Arc<dyn LocalKeyStore>,
     mailbox: DurableMlsClient,
     mailbox_route_offset: usize,
+}
+
+impl ActiveE2eeState {
+    fn enrollment(&self) -> Enrollment {
+        Enrollment::Active(self.rotation_sequence, self.pin)
+    }
+
+    fn new(store: Arc<dyn LocalKeyStore>, state: MlsClientState, rotation_sequence: u64) -> Self {
+        Self {
+            pin: state.device.credential_pin(),
+            certificate: state.device.certificate().clone(),
+            root_public: *state.device.root_key_public(),
+            rotation_sequence,
+            user_id: state.device.user_id(),
+            device_id: state.device.device_id(),
+            mailbox: DurableMlsClient::from_state(state),
+            store,
+            mailbox_route_offset: 0,
+        }
+    }
 }
 
 trait NativeStoreFactory: Send + Sync + 'static {
@@ -1927,24 +2025,30 @@ mod tests {
 
     #[derive(Default)]
     struct MemoryDeviceRegistry {
-        bindings: Mutex<HashMap<UserId, DeviceId>>,
+        fail_save_in: AtomicUsize,
+        registry: Mutex<crate::device_registry::DeviceRegistryRecord>,
     }
 
     impl DeviceRegistry for MemoryDeviceRegistry {
-        fn device_for(&self, user_id: UserId) -> Result<Option<DeviceId>, DeviceRegistryError> {
-            Ok(self.bindings.lock().unwrap().get(&user_id).copied())
+        fn load(
+            &self,
+        ) -> Result<crate::device_registry::DeviceRegistryRecord, DeviceRegistryError> {
+            Ok(self.registry.lock().unwrap().clone())
         }
 
-        fn bind(&self, user_id: UserId, device_id: DeviceId) -> Result<(), DeviceRegistryError> {
-            let mut bindings = self.bindings.lock().unwrap();
-            match bindings.get(&user_id) {
-                Some(existing) if *existing != device_id => Err(DeviceRegistryError::Rejected),
-                Some(_) => Ok(()),
-                None => {
-                    bindings.insert(user_id, device_id);
-                    Ok(())
-                }
+        fn save(
+            &self,
+            registry: &crate::device_registry::DeviceRegistryRecord,
+        ) -> Result<(), DeviceRegistryError> {
+            if self
+                .fail_save_in
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                == Ok(1)
+            {
+                return Err(DeviceRegistryError::Unavailable);
             }
+            self.registry.lock().unwrap().clone_from(registry);
+            Ok(())
         }
     }
 
@@ -1968,6 +2072,7 @@ mod tests {
         devices: Mutex<Vec<DeviceInfo>>,
         rotations: Mutex<Vec<RootIdentityRotationEntry>>,
         last_rotation: Mutex<Option<(RotateRootIdentityRequest, RotateRootIdentityResponse)>>,
+        rotation_attempts: AtomicUsize,
         lose_rotation_response: AtomicBool,
         uploaded: AtomicUsize,
         reject_upload: AtomicBool,
@@ -2014,6 +2119,7 @@ mod tests {
                 devices: Mutex::new(Vec::new()),
                 rotations: Mutex::new(Vec::new()),
                 last_rotation: Mutex::new(None),
+                rotation_attempts: AtomicUsize::new(0),
                 lose_rotation_response: AtomicBool::new(false),
                 uploaded: AtomicUsize::new(0),
                 reject_upload: AtomicBool::new(false),
@@ -2050,6 +2156,7 @@ mod tests {
                 devices: Mutex::new(vec![device_info(device)]),
                 rotations: Mutex::new(Vec::new()),
                 last_rotation: Mutex::new(None),
+                rotation_attempts: AtomicUsize::new(0),
                 lose_rotation_response: AtomicBool::new(false),
                 uploaded: AtomicUsize::new(0),
                 reject_upload: AtomicBool::new(false),
@@ -2206,6 +2313,7 @@ mod tests {
             _access_token: &crate::SessionToken,
             request: &RotateRootIdentityRequest,
         ) -> Result<RotateRootIdentityResponse, NativeApiError> {
+            self.rotation_attempts.fetch_add(1, Ordering::SeqCst);
             if let Some((previous_request, response)) = self.last_rotation.lock().unwrap().as_ref()
             {
                 if previous_request == request {
@@ -3083,7 +3191,7 @@ mod tests {
             local_store.exists(&StoreKey::pending_keypackage_upload()),
             Ok(false)
         );
-        let device_id = registry.device_for(user_id).unwrap().unwrap();
+        let device_id = registry.binding_for(user_id).unwrap().unwrap().device_id;
         let restored = load_mls_client_state(local_store.as_ref()).unwrap();
         assert_eq!(restored.device.user_id(), user_id);
         assert_eq!(restored.device.device_id(), device_id);
@@ -3224,6 +3332,472 @@ mod tests {
         assert!(backend.gateway_lifecycle.current() > revision);
         assert_eq!(local_store.exists(&StoreKey::mls_client_state()), Ok(true));
         assert_eq!(local_store.exists(&StoreKey::root_identity()), Ok(true));
+    }
+
+    #[test]
+    fn empty_directory_cannot_republish_an_established_device_or_replace_lost_keys() {
+        let user_id = UserId::new();
+        let api = Arc::new(MockEnrollmentApi::fresh(user_id));
+        let (backend, _, registry, store) = backend_fixture(api.clone());
+        backend.store_session(valid_session()).unwrap();
+        backend.initialize_e2ee_store().unwrap();
+        let binding = registry.binding_for(user_id).unwrap().unwrap();
+        assert!(matches!(binding.enrollment, Enrollment::Active(0, _)));
+        api.devices.lock().unwrap().clear();
+        for _ in 0..2 {
+            assert_eq!(
+                backend.initialize_e2ee_store(),
+                Err(DesktopCommandBackendError::Rejected)
+            );
+            assert!(api.devices.lock().unwrap().is_empty());
+            assert_eq!(
+                backend.read_e2ee_store_status(),
+                Err(DesktopCommandBackendError::Unavailable)
+            );
+        }
+        store.remove_batch(&store.list_keys().unwrap()).unwrap();
+        assert_eq!(
+            backend.initialize_e2ee_store(),
+            Err(DesktopCommandBackendError::Rejected)
+        );
+        assert!(store.list_keys().unwrap().is_empty());
+        assert!(api.devices.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn loss_of_platform_binding_invalidates_active_capability_without_deleting_state() {
+        let api = Arc::new(MockEnrollmentApi::fresh(UserId::new()));
+        let (backend, _, registry, store) = backend_fixture(api);
+        backend.store_session(valid_session()).unwrap();
+        backend.initialize_e2ee_store().unwrap();
+        *registry.registry.lock().unwrap() =
+            crate::device_registry::DeviceRegistryRecord::default();
+        assert_eq!(
+            backend.synchronize_active_once(),
+            Err(DesktopCommandBackendError::Rejected)
+        );
+        assert_eq!(
+            backend.read_e2ee_store_status(),
+            Err(DesktopCommandBackendError::Unavailable)
+        );
+        assert!(store.exists(&StoreKey::root_identity()).unwrap());
+        assert_eq!(
+            backend.initialize_e2ee_store(),
+            Err(DesktopCommandBackendError::Rejected)
+        );
+    }
+
+    #[test]
+    fn only_pending_first_enrollment_can_retry_publication() {
+        let user_id = UserId::new();
+        let device_id = DeviceId::new();
+        let api = Arc::new(MockEnrollmentApi::fresh(user_id));
+        let (backend, _, registry, store) = backend_fixture(api.clone());
+        backend.store_session(valid_session()).unwrap();
+        registry.bind(user_id, device_id).unwrap();
+        ProductionDesktopBackend::prepare_first_device(user_id, device_id, store.as_ref()).unwrap();
+        let original = load_mls_client_state(store.as_ref()).unwrap();
+        assert!(registry.binding_for(user_id).unwrap().unwrap().enrollment == Enrollment::Pending);
+        backend.initialize_e2ee_store().unwrap();
+        assert_eq!(
+            api.devices.lock().unwrap().as_slice(),
+            &[device_info(&original.device)]
+        );
+        assert!(
+            registry.binding_for(user_id).unwrap().unwrap().enrollment
+                == Enrollment::Active(0, original.device.credential_pin())
+        );
+        assert_eq!(
+            registry.bind(user_id, DeviceId::new()),
+            Err(DeviceRegistryError::Rejected)
+        );
+    }
+
+    #[test]
+    fn same_sequence_matching_directory_cannot_replace_the_pinned_credential() {
+        for change_root in [false, true] {
+            let user = UserId::new();
+            let api = Arc::new(MockEnrollmentApi::fresh(user));
+            let (backend, _, registry, store) = backend_fixture(api.clone());
+            backend.store_session(valid_session()).unwrap();
+            backend.initialize_e2ee_store().unwrap();
+            let original = registry.binding_for(user).unwrap().unwrap();
+            backend.clear_session().unwrap();
+            backend.store_session(valid_session()).unwrap();
+            let root = if change_root {
+                RootIdentityKey::generate()
+            } else {
+                load_root_identity(store.as_ref(), &StoreKey::root_identity()).unwrap()
+            };
+            let replacement = MlsDevice::generate(user, original.device_id, &root).unwrap();
+            filament_e2ee::persist_root_identity(store.as_ref(), StoreKey::root_identity(), &root)
+                .unwrap();
+            filament_e2ee::persist_mls_client_state(store.as_ref(), &replacement, &[]).unwrap();
+            *api.devices.lock().unwrap() = vec![device_info(&replacement)];
+            api.uploaded.store(0, Ordering::SeqCst);
+            assert_eq!(load_root_identity_rotation_sequence(store.as_ref()), Ok(0));
+            assert_eq!(
+                backend.initialize_e2ee_store(),
+                Err(DesktopCommandBackendError::Rejected)
+            );
+            assert!(registry.binding_for(user).unwrap().unwrap().enrollment == original.enrollment);
+            assert_eq!(api.uploaded.load(Ordering::SeqCst), 0);
+        }
+    }
+
+    fn rotation_command() -> RotateIdentityCommandRequest {
+        RotateIdentityCommandRequest {
+            confirmation: crate::ROTATE_IDENTITY_CONFIRMATION.to_owned(),
+        }
+    }
+
+    #[test]
+    fn interrupted_first_publication_can_retry_only_the_original_certificate() {
+        let user = UserId::new();
+        let api = Arc::new(MockEnrollmentApi::fresh(user));
+        let (backend, _, registry, store) = backend_fixture(api.clone());
+        backend.store_session(valid_session()).unwrap();
+        // Fail after the server accepts publication, before recording activation.
+        registry.fail_save_in.store(3, Ordering::SeqCst);
+        assert_eq!(
+            backend.initialize_e2ee_store(),
+            Err(DesktopCommandBackendError::Unavailable)
+        );
+        let binding = registry.binding_for(user).unwrap().unwrap();
+        let key = StoreKey::mls_client_state();
+        let original = store.load(&key).unwrap();
+        let state = load_mls_client_state(store.as_ref()).unwrap();
+        assert!(binding.enrollment == Enrollment::Publishing(state.device.credential_pin()));
+        assert_eq!(
+            api.devices.lock().unwrap().as_slice(),
+            &[device_info(&state.device)]
+        );
+
+        api.devices.lock().unwrap().clear();
+        let root = load_root_identity(store.as_ref(), &StoreKey::root_identity()).unwrap();
+        let other = MlsDevice::generate(user, binding.device_id, &root).unwrap();
+        filament_e2ee::persist_mls_client_state(store.as_ref(), &other, &[]).unwrap();
+        assert_eq!(
+            backend.initialize_e2ee_store(),
+            Err(DesktopCommandBackendError::Rejected)
+        );
+        assert!(api.devices.lock().unwrap().is_empty());
+        assert_eq!(api.uploaded.load(Ordering::SeqCst), 0);
+        store.store(key, original.to_vec()).unwrap();
+        backend.initialize_e2ee_store().unwrap();
+        assert_eq!(
+            api.devices.lock().unwrap().as_slice(),
+            &[device_info(&state.device)]
+        );
+        assert!(
+            registry.binding_for(user).unwrap().unwrap().enrollment
+                == Enrollment::Active(0, state.device.credential_pin())
+        );
+    }
+
+    #[test]
+    fn a_failed_platform_write_cannot_publish_an_unpinned_device_or_rotation() {
+        let user = UserId::new();
+        let api = Arc::new(MockEnrollmentApi::fresh(user));
+        let (backend, _, registry, store) = backend_fixture(api.clone());
+        backend.store_session(valid_session()).unwrap();
+        registry.fail_save_in.store(2, Ordering::SeqCst);
+        assert_eq!(
+            backend.initialize_e2ee_store(),
+            Err(DesktopCommandBackendError::Unavailable)
+        );
+        assert!(api.devices.lock().unwrap().is_empty());
+        let original = load_mls_client_state(store.as_ref()).unwrap();
+        backend.initialize_e2ee_store().unwrap();
+        assert_eq!(
+            api.devices.lock().unwrap().as_slice(),
+            &[device_info(&original.device)]
+        );
+        registry.fail_save_in.store(1, Ordering::SeqCst);
+        assert_eq!(
+            backend.rotate_root_identity(rotation_command()),
+            Err(DesktopCommandBackendError::Unavailable)
+        );
+        assert_eq!(
+            backend.read_e2ee_store_status(),
+            Err(DesktopCommandBackendError::Unavailable)
+        );
+        assert_eq!(api.rotation_attempts.load(Ordering::SeqCst), 0);
+        assert!(store
+            .exists(&StoreKey::pending_root_identity_rotation())
+            .unwrap());
+        assert_eq!(
+            backend
+                .rotate_root_identity(rotation_command())
+                .unwrap()
+                .rotation_sequence,
+            1
+        );
+        assert_eq!(api.rotation_attempts.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn lost_reply_blocks_restored_predecessor_and_substituted_retry_until_exact_restart() {
+        let user = UserId::new();
+        let api = Arc::new(MockEnrollmentApi::fresh(user));
+        let (backend, _, registry, store) = backend_fixture(api.clone());
+        backend.store_session(valid_session()).unwrap();
+        backend.initialize_e2ee_store().unwrap();
+        let previous = api.devices.lock().unwrap().clone();
+        let root = load_root_identity(store.as_ref(), &StoreKey::root_identity()).unwrap();
+        api.lose_rotation_response.store(true, Ordering::SeqCst);
+        assert_eq!(
+            backend.rotate_root_identity(rotation_command()),
+            Err(DesktopCommandBackendError::Unavailable)
+        );
+        assert_eq!(
+            backend.read_e2ee_store_status(),
+            Err(DesktopCommandBackendError::Unavailable)
+        );
+        let binding = registry.binding_for(user).unwrap().unwrap();
+        let expected = load_pending_root_identity_rotation(store.as_ref())
+            .unwrap()
+            .replacement_pin();
+        assert!(binding.enrollment == Enrollment::Rotating(1, expected));
+        backend.clear_session().unwrap();
+        backend.store_session(valid_session()).unwrap();
+        let key = StoreKey::pending_root_identity_rotation();
+        let saved = store.load(&key).unwrap();
+        store.remove(&key).unwrap();
+        let actual = std::mem::replace(&mut *api.devices.lock().unwrap(), previous);
+        let rotations = std::mem::take(&mut *api.rotations.lock().unwrap());
+        assert_eq!(
+            backend.initialize_e2ee_store(),
+            Err(DesktopCommandBackendError::Rejected)
+        );
+        let other = prepare_pending_root_identity_rotation(
+            store.as_ref(),
+            user,
+            binding.device_id,
+            0,
+            &root,
+        )
+        .unwrap();
+        assert!(other.replacement_pin() != expected);
+        assert_eq!(
+            backend.initialize_e2ee_store(),
+            Err(DesktopCommandBackendError::Rejected)
+        );
+        assert_eq!(api.rotation_attempts.load(Ordering::SeqCst), 1);
+        *api.devices.lock().unwrap() = actual;
+        *api.rotations.lock().unwrap() = rotations;
+        store.store(key, saved.to_vec()).unwrap();
+        backend.initialize_e2ee_store().unwrap();
+        assert_eq!(api.rotation_attempts.load(Ordering::SeqCst), 2);
+        assert!(
+            registry.binding_for(user).unwrap().unwrap().enrollment
+                == Enrollment::Active(1, expected)
+        );
+    }
+
+    #[test]
+    fn restart_after_sql_commit_requires_exact_candidate_without_resubmitting() {
+        let user = UserId::new();
+        let api = Arc::new(MockEnrollmentApi::fresh(user));
+        let (backend, _, registry, store) = backend_fixture(api.clone());
+        backend.store_session(valid_session()).unwrap();
+        backend.initialize_e2ee_store().unwrap();
+        registry.fail_save_in.store(2, Ordering::SeqCst);
+        api.uploaded.store(0, Ordering::SeqCst);
+        assert_eq!(
+            backend.rotate_root_identity(rotation_command()),
+            Err(DesktopCommandBackendError::Unavailable)
+        );
+        assert_eq!(load_root_identity_rotation_sequence(store.as_ref()), Ok(1));
+        assert!(!store
+            .exists(&StoreKey::pending_root_identity_rotation())
+            .unwrap());
+        let binding = registry.binding_for(user).unwrap().unwrap();
+        let expected = load_mls_client_state(store.as_ref())
+            .unwrap()
+            .device
+            .credential_pin();
+        assert!(binding.enrollment == Enrollment::Rotating(1, expected));
+
+        let key = StoreKey::mls_client_state();
+        let saved = store.load(&key).unwrap();
+        let root = load_root_identity(store.as_ref(), &StoreKey::root_identity()).unwrap();
+        let other = MlsDevice::generate(user, binding.device_id, &root).unwrap();
+        filament_e2ee::persist_mls_client_state(store.as_ref(), &other, &[]).unwrap();
+        let actual =
+            std::mem::replace(&mut *api.devices.lock().unwrap(), vec![device_info(&other)]);
+        assert_eq!(
+            backend.initialize_e2ee_store(),
+            Err(DesktopCommandBackendError::Rejected)
+        );
+        assert_eq!(api.uploaded.load(Ordering::SeqCst), 0);
+        store.store(key, saved.to_vec()).unwrap();
+        *api.devices.lock().unwrap() = actual;
+        backend.initialize_e2ee_store().unwrap();
+        assert_eq!(api.rotation_attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(api.uploaded.load(Ordering::SeqCst), DEFAULT_BATCH_SIZE + 1);
+        assert!(
+            registry.binding_for(user).unwrap().unwrap().enrollment
+                == Enrollment::Active(1, expected)
+        );
+    }
+
+    #[test]
+    fn stale_keypackage_outbox_cannot_upload_under_a_rotated_identity() {
+        let user = UserId::new();
+        let api = Arc::new(MockEnrollmentApi::fresh(user));
+        let (backend, _, _, store) = backend_fixture(api.clone());
+        backend.store_session(valid_session()).unwrap();
+        api.reject_upload.store(true, Ordering::SeqCst);
+        assert_eq!(
+            backend.initialize_e2ee_store(),
+            Err(DesktopCommandBackendError::Unavailable)
+        );
+        let key = StoreKey::pending_keypackage_upload();
+        let old = store.load(&key).unwrap();
+        api.reject_upload.store(false, Ordering::SeqCst);
+        backend.initialize_e2ee_store().unwrap();
+        backend.rotate_root_identity(rotation_command()).unwrap();
+        api.uploaded.store(0, Ordering::SeqCst);
+        store.store(key.clone(), old.to_vec()).unwrap();
+        assert_eq!(
+            backend.synchronize_active_once(),
+            Err(DesktopCommandBackendError::Rejected)
+        );
+        assert_eq!(api.uploaded.load(Ordering::SeqCst), 0);
+        assert_eq!(&*store.load(&key).unwrap(), &*old);
+    }
+
+    #[test]
+    fn restored_store_and_matching_old_directory_cannot_lower_a_rotation_floor() {
+        let user_id = UserId::new();
+        let api = Arc::new(MockEnrollmentApi::fresh(user_id));
+        let (backend, _, registry, store) = backend_fixture(api.clone());
+        backend.store_session(valid_session()).unwrap();
+        backend.initialize_e2ee_store().unwrap();
+        let device_id = registry.binding_for(user_id).unwrap().unwrap().device_id;
+        let devices = api.devices.lock().unwrap().clone();
+        let old = store
+            .list_keys()
+            .unwrap()
+            .into_iter()
+            .map(|key| {
+                let value = store.load(&key).unwrap();
+                (key, value.to_vec())
+            })
+            .collect();
+        backend
+            .rotate_root_identity(RotateIdentityCommandRequest {
+                confirmation: crate::ROTATE_IDENTITY_CONFIRMATION.to_owned(),
+            })
+            .unwrap();
+        let current = registry.binding_for(user_id).unwrap().unwrap().enrollment;
+        let Enrollment::Active(1, pin) = current else {
+            panic!("expected replacement binding")
+        };
+        assert_eq!(
+            registry.transition(user_id, device_id, current, Enrollment::Active(0, pin)),
+            Err(DeviceRegistryError::Rejected)
+        );
+        backend.clear_session().unwrap();
+        backend.store_session(valid_session()).unwrap();
+        store.store_batch(old).unwrap();
+        *api.devices.lock().unwrap() = devices;
+        api.rotations.lock().unwrap().clear();
+        assert_eq!(
+            backend.initialize_e2ee_store(),
+            Err(DesktopCommandBackendError::Rejected)
+        );
+        assert!(registry.binding_for(user_id).unwrap().unwrap().enrollment == current);
+        assert_eq!(
+            backend.read_e2ee_store_status(),
+            Err(DesktopCommandBackendError::Unavailable)
+        );
+    }
+
+    #[test]
+    fn authenticated_successor_retires_the_local_root_even_after_directory_replay() {
+        let user_id = UserId::new();
+        let api = Arc::new(MockEnrollmentApi::fresh(user_id));
+        let (backend, _, registry, store) = backend_fixture(api.clone());
+        backend.store_session(valid_session()).unwrap();
+        backend.initialize_e2ee_store().unwrap();
+        let device_id = registry.binding_for(user_id).unwrap().unwrap().device_id;
+        let root = load_root_identity(store.as_ref(), &StoreKey::root_identity()).unwrap();
+        let pending =
+            prepare_pending_root_identity_rotation(store.as_ref(), user_id, device_id, 0, &root)
+                .unwrap();
+        // Simulate a rotation elsewhere, without adopting a new local checkpoint.
+        store
+            .remove(&StoreKey::pending_root_identity_rotation())
+            .unwrap();
+        let old = api.devices.lock().unwrap().clone();
+        api.rotate_root_identity(
+            &backend.load_valid_session().unwrap().access_token,
+            pending.wire_request(),
+        )
+        .unwrap();
+        assert_eq!(
+            backend.synchronize_active_once(),
+            Err(DesktopCommandBackendError::Rejected)
+        );
+        assert!(
+            registry.binding_for(user_id).unwrap().unwrap().enrollment == Enrollment::Retired(1)
+        );
+        *api.devices.lock().unwrap() = old;
+        api.rotations.lock().unwrap().clear();
+        assert_eq!(
+            backend.initialize_e2ee_store(),
+            Err(DesktopCommandBackendError::Rejected)
+        );
+        assert_eq!(load_root_identity_rotation_sequence(store.as_ref()), Ok(0));
+    }
+
+    #[test]
+    fn substituted_or_missing_device_blocks_settings_rotation_and_queued_keypackages() {
+        for action in 0..3 {
+            let user_id = UserId::new();
+            let api = Arc::new(MockEnrollmentApi::fresh(user_id));
+            let (backend, _, registry, store) = backend_fixture(api.clone());
+            backend.store_session(valid_session()).unwrap();
+            backend.initialize_e2ee_store().unwrap();
+            let device_id = registry.binding_for(user_id).unwrap().unwrap().device_id;
+            let root = load_root_identity(store.as_ref(), &StoreKey::root_identity()).unwrap();
+            let replacement = MlsDevice::generate(user_id, device_id, &root).unwrap();
+            api.devices.lock().unwrap()[0] = device_info(&replacement);
+            api.uploaded.store(0, Ordering::SeqCst);
+            let result = match action {
+                0 => backend.read_encryption_settings().map(|_| ()),
+                1 => backend
+                    .rotate_root_identity(RotateIdentityCommandRequest {
+                        confirmation: crate::ROTATE_IDENTITY_CONFIRMATION.to_owned(),
+                    })
+                    .map(|_| ()),
+                _ => {
+                    api.devices.lock().unwrap().clear();
+                    backend
+                        .replenish_active_keypackages_once(KeyPackageLowWake {
+                            device_id,
+                            remaining_count: 0,
+                            water_mark: 10,
+                        })
+                        .map(|_| ())
+                }
+            };
+            assert_eq!(result, Err(DesktopCommandBackendError::Rejected));
+            assert_eq!(
+                backend.read_e2ee_store_status(),
+                Err(DesktopCommandBackendError::Unavailable)
+            );
+            assert_eq!(api.uploaded.load(Ordering::SeqCst), 0);
+            assert!(api.rotations.lock().unwrap().is_empty());
+            assert!(!store
+                .exists(&StoreKey::pending_keypackage_upload())
+                .unwrap());
+            assert!(!store
+                .exists(&StoreKey::pending_root_identity_rotation())
+                .unwrap());
+        }
     }
 
     #[test]
@@ -4350,7 +4924,7 @@ mod tests {
         let (backend, _session_store, registry, local_store) = backend_fixture(api.clone());
         backend.store_session(valid_session()).unwrap();
         backend.initialize_e2ee_store().unwrap();
-        let device_id = registry.device_for(user_id).unwrap().unwrap();
+        let device_id = registry.binding_for(user_id).unwrap().unwrap().device_id;
 
         assert_eq!(
             backend.replenish_active_keypackages_once(KeyPackageLowWake {
@@ -4475,6 +5049,10 @@ mod tests {
                 .public_key_bytes(),
             previous_root.public_key_bytes()
         );
+        assert!(matches!(
+            backend.read_encryption_settings(),
+            Err(DesktopCommandBackendError::Unavailable)
+        ));
         assert_eq!(
             local_store.exists(&StoreKey::pending_root_identity_rotation()),
             Ok(true)
@@ -4508,7 +5086,7 @@ mod tests {
             local_store.exists(&StoreKey::pending_keypackage_upload()),
             Ok(true)
         );
-        assert!(registry.device_for(user_id).unwrap().is_some());
+        assert!(registry.binding_for(user_id).unwrap().is_some());
 
         api.reject_upload.store(false, Ordering::SeqCst);
         assert_eq!(backend.initialize_e2ee_store(), Ok(store_status()));
@@ -4531,7 +5109,7 @@ mod tests {
             backend.initialize_e2ee_store(),
             Err(DesktopCommandBackendError::Rejected)
         );
-        assert_eq!(registry.device_for(device.user_id()), Ok(None));
+        assert!(registry.binding_for(device.user_id()).unwrap().is_none());
         assert!(local_store.list_keys().unwrap().is_empty());
         assert_eq!(
             format!("{backend:?}"),

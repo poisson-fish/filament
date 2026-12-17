@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -7,6 +8,8 @@ import test from "node:test";
 import { runMobilePackageSmoke } from "../tools/smoke-mobile-package.mjs";
 
 const temporaryRoots = [];
+const APK_PATH = "/data/app/~~abc==/com.filament.desktop-def==/base.apk";
+const APK_DIGEST = createHash("sha256").update("bounded APK fixture").digest("hex");
 const IOS_DEVICE = "11111111-2222-3333-4444-555555555555";
 
 test.afterEach(async () => {
@@ -24,6 +27,10 @@ async function fixture(platform) {
     await writeFile(packagePath, "bounded APK fixture");
   } else {
     await mkdir(packagePath);
+    await writeFile(path.join(packagePath, "Filament"), "simulator");
+    await chmod(path.join(packagePath, "Filament"), 0o700);
+    await writeFile(path.join(packagePath, "THIRD_PARTY_NOTICES.txt"), "notices");
+    await cp(packagePath, path.join(root, "Installed.app"), { recursive: true });
   }
   return {
     packagePath,
@@ -41,6 +48,13 @@ function androidRunner({ crash = false, processChanges = false } = {}) {
     }
     if (command.join(" ") === "shell settings get global airplane_mode_on") {
       return { stdout: "1\n", stderr: "" };
+    }
+    if (command.includes("pm")) {
+      return { stdout: `package:${APK_PATH}\n` };
+    }
+    if (command.includes("sha256sum")) {
+      assert.equal(command[2], APK_PATH);
+      return { stdout: `${APK_DIGEST}  ${APK_PATH}\n` };
     }
     if (command.includes("resolve-activity")) {
       return { stdout: "com.filament.desktop/.MainActivity\n", stderr: "" };
@@ -60,10 +74,13 @@ function androidRunner({ crash = false, processChanges = false } = {}) {
   };
 }
 
-function iosRunner() {
+function iosRunner(packagePath) {
   let nextPid = 100;
   return async (file, args) => {
     assert.equal(file, "xcrun");
+    if (args[1] === "get_app_container") {
+      return { stdout: path.join(path.dirname(packagePath), "Installed.app") };
+    }
     if (args[1] === "launch") {
       nextPid += 1;
       return {
@@ -87,7 +104,11 @@ test("records redacted Android install restart and reinstall evidence", async ()
   });
 
   assert.deepEqual(evidence, {
-    schema_version: 1,
+    schema_version: 2,
+    measured_scope: "emulator_apk",
+    installed_sha256: APK_DIGEST,
+    local_execution: "unqualified",
+    peer_attestation: "unreviewed",
     platform: "android",
     package: "filament.apk",
     application_identifier: "com.filament.desktop",
@@ -143,7 +164,7 @@ test("records redacted iOS install restart and reinstall evidence", async () => 
     ...options,
     device: IOS_DEVICE,
     observationMs: 250,
-    commandRunner: iosRunner(),
+    commandRunner: iosRunner(options.packagePath),
     delayRunner: async () => {},
     processAlive: (pid) => {
       if (pid === 103) {
@@ -170,10 +191,54 @@ test("rejects an iOS package that exits during observation", async () => {
       ...options,
       device: IOS_DEVICE,
       observationMs: 250,
-      commandRunner: iosRunner(),
+      commandRunner: iosRunner(options.packagePath),
       delayRunner: async () => {},
       processAlive: () => false,
     }),
     /exited during observation/u,
   );
+});
+
+test("rejects APK replacement at reinstall and hostile device paths without reflecting them", async () => {
+  for (const invalidPath of [false, true]) {
+    const options = await fixture("android");
+    let measurements = 0;
+    const runner = androidRunner();
+    await assert.rejects(
+      runMobilePackageSmoke({
+        ...options,
+        platform: "android",
+        device: "emulator-5554",
+        observationMs: 250,
+        delayRunner: async () => {},
+        commandRunner: async (file, args) => {
+          if (invalidPath && args.includes("pm")) return { stdout: `package:${APK_PATH};id` };
+          if (args.includes("sha256sum") && ++measurements === 5) {
+            return { stdout: `${"0".repeat(64)}  ${APK_PATH}` };
+          }
+          return runner(file, args);
+        },
+      }),
+      invalidPath ? /unexpected Android installation layout$/u : /differs from the build reference$/u,
+    );
+    assert.equal(measurements, invalidPath ? 0 : 5);
+    await assert.rejects(readFile(options.evidencePath), { code: "ENOENT" });
+  }
+});
+
+test("rejects a modified installed iOS app without leaking the container path", async () => {
+  const options = await fixture("ios");
+  await writeFile(path.join(path.dirname(options.packagePath), "Installed.app", "Filament"), "modified");
+  await assert.rejects(
+    runMobilePackageSmoke({
+      ...options,
+      platform: "ios",
+      device: IOS_DEVICE,
+      observationMs: 250,
+      commandRunner: iosRunner(options.packagePath),
+      delayRunner: async () => {},
+    }),
+    { message: "installed iOS app could not be matched to the build reference" },
+  );
+  await assert.rejects(readFile(options.evidencePath), { code: "ENOENT" });
 });

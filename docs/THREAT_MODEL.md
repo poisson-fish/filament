@@ -19,6 +19,31 @@ assume verified inputs. Live clients still lack these guarantees.
 | Operator hides a ban or replays evidence | Publish directly to independent witnesses. Stop by the [action deadline](adr/0003-e2ee-roots-of-trust.md#maximum-age-at-use) or immediately on known loss | An isolated sender can act until expiry. Uncommitted intent has no global deadline |
 | Witnesses collude, fork or go offline | Require three matching confirmations from four independent operators. Quarantine conflicting finalized views and suspend on expiry | Each operator sees relationships and timing. More than one faulty operator exceeds the design assumption |
 
+### Phase 6C evidence and residual risks
+
+The [package probes](../plans/PLAN_E2EE_HOSTILE_SERVER.md#6c--verify-executable-code-and-device-state)
+detect changed installed bytes at two observation points. A compromised
+build or runner can substitute both copies. Changes between samples,
+injected code, system webviews and loaded libraries need independent
+platform enforcement. An ad hoc resource seal establishes no publisher identity.
+
+An empty server directory cannot cause an established client to republish.
+A retained version 3 platform binding detects an older root sequence and a
+different local signer at the same sequence, even with a matching server
+directory. Pinning a rotation candidate before transmission prevents a lost
+response followed by a database restore from reactivating its predecessor.
+An interrupted transition can leave the device unavailable if the matching
+candidate is lost.
+
+SQLCipher and the platform credential have separate commit points. The native
+runtime serializes changes in one process. The credential backend supplies
+no cross-process compare-and-swap or hardware rollback protection. Legacy
+bindings lack an earlier fingerprint. Loss or coordinated replacement of both
+records, rollback of group state under the same credential, and hidden roster
+changes still need independent evidence. An unsigned directory omission can
+interrupt service. It cannot establish a permanent authenticated revocation.
+Protected guild admission remains off.
+
 ## Trust Boundaries
 - Internet clients to Filament server.
 - Filament clients consuming server-provided data (malicious server model).

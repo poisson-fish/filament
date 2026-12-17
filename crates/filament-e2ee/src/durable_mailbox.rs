@@ -388,6 +388,29 @@ impl DurableMlsClient {
         Ok(())
     }
 
+    /// Validate an upload retry against this live signer's MLS provider.
+    ///
+    /// # Errors
+    /// Rejects a missing runtime, mismatched credentials, malformed packages
+    /// and packages whose single-use private bundle is absent or consumed.
+    pub fn pending_keypackage_upload(
+        &self,
+        store: &dyn LocalKeyStore,
+    ) -> Result<Option<PendingKeyPackageUpload>, DurableMailboxError> {
+        let state = self
+            .state
+            .as_ref()
+            .ok_or(DurableMailboxError::Unavailable)?;
+        let encoded = match store.load(&StoreKey::pending_keypackage_upload()) {
+            Ok(encoded) => encoded,
+            Err(KeyStoreError::NotFound) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        Ok(Some(
+            crate::persistence::decode_keypackage_upload_for_device(&encoded, &state.device)?,
+        ))
+    }
+
     /// Generate ordinary single-use KeyPackages and atomically checkpoint
     /// their private provider state with an exact retryable upload outbox.
     ///
@@ -425,7 +448,8 @@ impl DurableMlsClient {
             return Err(error.into());
         }
         self.state = Some(state);
-        crate::load_pending_keypackage_upload(store).map_err(Into::into)
+        self.pending_keypackage_upload(store)?
+            .ok_or(KeyStoreError::NotFound.into())
     }
 
     /// Stage a new two-user MLS conversation behind a durable retry outbox.
@@ -2868,6 +2892,12 @@ mod tests {
         )
         .unwrap();
 
+        // An accepted Welcome consumed the private bundle. Even a correctly
+        // signed stored package must not be uploaded a second time.
+        assert_eq!(
+            restarted.pending_keypackage_upload(&store),
+            Err(DurableMailboxError::KeyStore(KeyStoreError::InvalidValue))
+        );
         crate::clear_pending_keypackage_upload(&store).unwrap();
         assert_eq!(
             restarted.prepare_keypackage_replenishment(&store, 0),
