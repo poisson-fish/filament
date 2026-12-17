@@ -68,7 +68,7 @@
     },
     {
       "target": "ios",
-      "requirement": "feasibility_gated",
+      "requirement": "required",
       "minimum_os": "17.0",
       "architectures": ["aarch64", "aarch64_simulator"],
       "package_formats": ["app", "ipa"],

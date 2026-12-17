@@ -1,5 +1,7 @@
 use super::*;
 
+mod trust;
+
 const FIRST: ChannelId = ChannelId(Ulid(1));
 const SECOND: ChannelId = ChannelId(Ulid(2));
 const WRITER: RoleId = RoleId::Custom(Ulid(10));

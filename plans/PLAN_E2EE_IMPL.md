@@ -10,8 +10,10 @@
 ## Next work — 2026-12-16
 
 Use the [hostile-server implementation plan](PLAN_E2EE_HOSTILE_SERVER.md)
-for the remaining Phase 6 work. The local 6A evaluator and tests are in place.
-Next, review the [6B trust decisions](PLAN_E2EE_HOSTILE_SERVER.md#6b--establish-the-roots-of-trust).
+for the remaining Phase 6 work. Start 6C with the
+[installed-client probes](../docs/adr/0003-e2ee-roots-of-trust.md#platform-feasibility)
+on macOS, Windows, Linux, iOS and Android. Record peer evidence coverage
+independently from local execution integrity.
 The dated implementation notes below describe the current server-led
 reconciliation path. Production use requires independent client verification
 of running code, authority, membership and freshness.
@@ -230,7 +232,8 @@ Phase 5.5 has begun with a machine-readable packaged-client support contract
 and ADR. The initial matrix is Ubuntu 24.04 x86-64 (`.deb` and AppImage),
 macOS 15 on architecture-scoped Apple-silicon and x86-64 artifacts, supported
 Windows 11 x86-64 (MSI), Android API 33+ arm64 targeting API 36, and iOS 17+
-device/simulator builds behind the existing feasibility gate. Tauri v2 is the
+device/simulator builds. The [December amendment](../docs/adr/0002-packaged-client-platforms.md)
+makes iOS required alongside the other four targets. Tauri v2 is the
 selected desktop/mobile adapter so the locally bundled SolidJS application can
 reuse one typed Rust boundary. Runtime scaffolding is approved under exact
 license and RustSec exceptions for the current Tauri 2.11.5 graph. The
@@ -1253,12 +1256,9 @@ SQLCipher/OpenSSL and libwebrtc/BoringSSL collision blocker.
 ### Goal
 
 Turn the hardened client libraries and configuration into installable,
-production-wired clients. Linux, macOS, Windows, and Android are required
-initial targets. iOS is also an initial target when its build toolchain,
-signing, platform keystore, and shared-Rust-core integration can satisfy every
-security gate; otherwise the phase must record a concrete owner-reviewed
-blocker and preserve a tested implementation path instead of weakening a
-control or silently dropping the target.
+production-wired clients. macOS, Windows, Linux, iOS and Android are all
+required. Track missing toolchains, credentials or physical device evidence
+as open gates. Every platform needs a verified packaged release path.
 
 The packaged clients bundle the SolidJS application locally, keep MLS and key
 operations in the native Rust core, and treat the authenticated Filament
@@ -1275,7 +1275,7 @@ disabled and never falls back to unencrypted media.
 | macOS | Required | Produce a universal or explicitly architecture-scoped `.app` package with signing/notarization configuration and local development packaging |
 | Windows | Required | Produce an installable signed-package path with a pinned WebView2 support baseline |
 | Android | Required | Produce signed development and release-package paths using Android Keystore-backed device custody |
-| iOS | Feasibility-gated target | Produce a signed device/simulator package when all gates pass; otherwise document the exact blocker, evidence, owner decision, and next implementation step |
+| iOS | Required | Verify the signed arm64 device app and IPA, Keychain custody and on-device messaging. Preserve simulator launch tests separately |
 
 Minimum OS versions, CPU architectures, package formats, and support lifetime
 must be selected and recorded before implementation. Missing release-signing
@@ -1322,7 +1322,7 @@ validation; no signing secret may be committed.
    - Verify capture permissions, background/lifecycle handling, device changes, and fail-closed teardown before enabling voice or video on that platform
 
 7. **Tests and evidence**:
-   - Install/launch and upgrade smoke tests on Linux, macOS, Windows, and Android; the same for iOS when feasible
+   - Install, launch and upgrade smoke tests on all five required targets
    - End-to-end encrypted message send/receive, offline mailbox recovery, restart persistence, attachment round-trip, device pairing/removal, and no-plaintext-fallback tests from packaged artifacts
    - Negative IPC/FFI tests proving malformed or oversized UI input cannot select paths, identities, credentials, key material, or arbitrary network destinations
    - Hostile-server tests for malformed gateway/REST data, downgrade hints, oversized payloads, remote-navigation attempts, and remote-code injection
@@ -1437,8 +1437,8 @@ offline recovery, missed events, and reconciliation.
   drives the production Reqwest/Tungstenite host boundary and local UI on each
   supported desktop target. The current integration fixture does not claim
   packaged-artifact or platform-credential evidence.
-- Reuse this native listener/coordinator contract in Android and any feasible
-  iOS host; do not move gateway or mailbox processing into JavaScript.
+- Reuse the native listener and coordinator on Android and iOS. Keep gateway
+  and mailbox processing in native code.
 - Extend the installed mobile smoke with authenticated credential persistence
   and logout assertions, then run the same custody lifecycle on physical
   Android/iOS devices. Simulator startup/reinstall evidence alone does not
@@ -1450,7 +1450,7 @@ offline recovery, missed events, and reconciliation.
 - [ ] macOS package installs, launches offline from bundled assets, and passes the packaged E2EE messaging smoke suite
 - [ ] Windows package installs, launches offline from bundled assets, and passes the packaged E2EE messaging smoke suite
 - [ ] Android package installs, launches offline from bundled assets, and passes the packaged E2EE messaging smoke suite
-- [ ] iOS package passes the same suite, or an evidence-backed feasibility blocker and next implementation step are reviewed and recorded by the owner
+- [ ] Signed iOS device package installs, launches offline from bundled assets and passes the packaged E2EE messaging smoke suite on physical hardware
 - [ ] Production session, network, MLS, encrypted-store, mailbox, and settings backends are wired without exposing key material to UI code
 - [ ] Every shipping target uses platform-backed key custody and has no plaintext storage, messaging, or media fallback
 - [ ] Remote application code/navigation is blocked and offline bundled-asset launch is verified on every target
@@ -1464,7 +1464,7 @@ offline recovery, missed events, and reconciliation.
 - Adding a new cryptography dependency, changing the encrypted-store construction, or replacing platform key custody → stop and ask
 - Any packaging workaround that relaxes advisory/license gates, CSP/navigation policy, sandboxing, code-signing integrity, payload limits, or plaintext-fallback policy → stop and ask
 - A mobile approach that requires `unsafe` Rust or a non-Rust media/SFU alternative → stop and ask (AGENTS.md §9)
-- Declaring iOS infeasible or removing any required target from the matrix → stop and ask with concrete evidence
+- Removing any required target from the matrix → stop and ask with concrete evidence
 
 ### Integration Points for Phase 6
 
@@ -1504,7 +1504,7 @@ device, role and override limits. These bounds apply only to local tests.
 The server-led path below still uses `CreateMessage` for its audience.
 No endpoint, gateway event, permission mask, DM rule or client capability
 changed. Authentication of the snapshot and enforcement in MLS remain
-work for 6B–6F.
+work for 6C–6F.
 
 **Local verification on 2026-12-16.** The locked workspace run passed 923
 tests and ignored three benchmark snapshots. Both PostgreSQL E2EE suites ran
@@ -1513,6 +1513,32 @@ web gateway and permission fixtures, and package policy tests passed.
 `cargo audit` reported 41 vulnerabilities in the unchanged lockfile and
 `cargo deny` failed its advisory check. The security gate remains open.
 This run provides no installed-package or downgrade evidence for any target.
+
+### Phase 6B — Trust decisions and candidate thresholds
+
+[ADR 0003](../docs/adr/0003-e2ee-roots-of-trust.md) records the approved
+five-platform scope. Local execution checks are mandatory. Peer attestation
+requires platform evidence before it can become a universal requirement.
+The candidate design uses three of four independent witnesses and permits
+owner recovery with two of three preauthorized trustees and separate
+successor acceptance. The [implementation gates](../docs/adr/0003-e2ee-roots-of-trust.md#review-and-implementation-gates)
+remain open.
+
+Twelve [test-only examples](../crates/filament-core/src/encrypted_channel/tests/trust.rs)
+cover freshness, device admission, [quorum responses](../crates/filament-core/src/encrypted_channel/tests/trust/witnesses.rs)
+and [recovery approval sets](../crates/filament-core/src/encrypted_channel/tests/trust/recovery.rs).
+Run `cargo test --locked -p filament-core encrypted_channel::tests::trust`.
+The controlled clock trace exercises 2, 20 and 200 devices during a
+partition. It models verified inputs. Consensus, cryptographic verification,
+installed performance and network behavior still require separate evidence.
+
+**Local verification on 2026-12-16.** The locked workspace run passed 935
+tests with three benchmark snapshots ignored. Both PostgreSQL E2EE suites
+ran on an isolated PostgreSQL 16 instance. Formatting, Clippy, cargo vet,
+gateway manifest parity and 32 selected web and package policy tests passed.
+The audit and deny reports matched 6A exactly. The unchanged lockfile still
+has 41 reported vulnerabilities and the advisory gate remains open. This
+run provides no installed-device, attestation or downgrade evidence.
 
 ### Implemented Increments — Confidentiality Boundary and Atomic Bootstrap
 

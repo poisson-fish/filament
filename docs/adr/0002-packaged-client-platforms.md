@@ -7,10 +7,17 @@
 - **Binding for:** E2EE Phase 5.5 packaged clients
 - **Machine-readable contract:** [`platform-support.json`](../../apps/filament-client-desktop/platform-support.json)
 
+> **Target amendment, 2026-12-16.** The maintainer made iOS a required
+> target alongside macOS, Windows, Linux and Android. This replaces the
+> original conditional iOS requirement below. Signed arm64 device packages
+> and physical device tests remain required. The simulator is a separate
+> development check. All security controls and exception deadlines remain
+> unchanged. See the [five-platform assessment](0003-e2ee-roots-of-trust.md#platform-feasibility).
+
 ## Context
 
-Phase 5.5 must ship locally bundled E2EE clients for Linux, macOS, Windows,
-and Android. iOS remains an explicit feasibility-gated target. The same Rust
+Phase 5.5 originally required Linux, macOS, Windows and Android, with a
+feasibility gate for iOS. The December amendment requires all five. The same Rust
 MLS core must own device identity, encrypted storage, mailbox processing, and
 media keys on every target. UI code is untrusted and cannot choose native
 identity, storage paths, credential-store entries, keys, or arbitrary network
@@ -66,7 +73,7 @@ trigger.
 | macOS | macOS 15 | Apple silicon, x86-64 | architecture-scoped `.app`, `.dmg` |
 | Windows | vendor-supported Windows 11 | x86-64 | `.msi` |
 | Android | Android 13 / API 33; target API 36 | arm64-v8a | signed `.apk`, `.aab` |
-| iOS | iOS 17 | arm64 device and Apple-silicon simulator | signed `.app`, `.ipa` when feasibility gates pass |
+| iOS | iOS 17 | arm64 device and Apple-silicon simulator | signed device `.app` and `.ipa`, separate simulator `.app` |
 
 Architecture-scoped macOS artifacts are selected instead of a universal
 binary because native SQLCipher and LiveKit/libwebrtc inputs must each be

@@ -4,13 +4,12 @@
 [Phase 6](PLAN_E2EE_IMPL.md#phase-6--guild-encrypted-channels) and defines
 release gates for packaged clients, encrypted messaging and calls. The
 [implementation log](PLAN_E2EE_IMPL.md) records what exists today. The 6A
-fixtures are implemented. This document authorizes no wire, dependency,
-privilege or production capability changes.
+evaluator and 6B timing examples run only in Rust tests. This document
+authorizes no wire, dependency, privilege or production capability changes.
 
-**Next change** — settle the trust decisions in 6B before connecting the
-evaluator to real groups. Keep encrypted channel creation and production
-client capabilities gated. Complete the authorization and freshness gates
-before optimizing for larger groups.
+**Next change** — run the [6C platform probes](../docs/adr/0003-e2ee-roots-of-trust.md#platform-feasibility)
+for macOS, Windows, Linux, iOS and Android. All five targets are required.
+Keep production capabilities gated until each applicable review passes.
 
 | Milestone | Reviewable result | Depends on |
 | --- | --- | --- |
@@ -100,26 +99,28 @@ still use the existing server policy. This increment grants no new access.
 
 ## 6B — Establish the roots of trust
 
-Record the following decisions in a successor to [ADR 0001](../docs/adr/0001-e2ee-mls-openmls.md).
-Use fixtures until the relevant decisions are reviewed. Keep OpenMLS,
-existing ULIDs, the current suite and standard, reviewed cryptographic
-implementations. Define canonical encodings, domain separation, versioning,
-test vectors and rejection rules before introducing new signed objects.
+[ADR 0003](../docs/adr/0003-e2ee-roots-of-trust.md) records the agreed
+direction and the design choices still under review. It covers local and
+peer verification, the five targets, first contact, founder verification,
+owner succession, key rotation and compromise recovery. It reconciles
+public handshake framing and group bounds with ADR 0001.
 
-| Decision | Recommended starting point | Consequence to review |
-| --- | --- | --- |
-| Local execution | Require platform-enforced code integrity and evidence covering the native host, loaded code, bundled UI and accepted release version | A target without adequate evidence cannot enable protected mode |
-| Peer execution | Treat proof about a remote device as a separate requirement. Evaluate fresh attestation bound to the certified MLS device key and verifier challenge | Decide whether every peer must present evidence. Assess privacy, verifier availability and platform coverage before admission |
-| Guild bootstrap | Pin a founder-authorized genesis record through a verified invitation or independent fingerprint comparison | Existing server ownership alone cannot bootstrap a protected guild |
-| Ownership recovery | Begin with explicit signed succession and acceptance by the successor | Define lost-owner recovery before launch. Without an authorized path, require a new verified genesis |
-| Identity discovery | Use independent verification for first contact and audited directory checkpoints for automatic discovery | A name or key returned solely by the operator stays unverified |
-| Freshness | Evaluate an owner-selected, independently operated checkpoint witness with a pinned key and durable history | Requires a separate failure domain and an explicit availability budget. A second endpoint controlled by the same operator provides no independence |
+The [Rust fixtures](../crates/filament-core/src/encrypted_channel/tests/trust.rs)
+exercise the [proposed deadlines](../docs/adr/0003-e2ee-roots-of-trust.md#maximum-age-at-use),
+replayed and misdirected replies, lost sessions, clock rollback, a withheld
+ban and admission of an exact certified device. The [witness tests](../crates/filament-core/src/encrypted_channel/tests/trust/witnesses.rs)
+cover every quorum subset, mixed replies and staggered expiry. The [recovery tests](../crates/filament-core/src/encrypted_channel/tests/trust/recovery.rs)
+count distinct trustees and require separate successor acceptance.
+Inputs stand for verified facts. Real execution, attestation, log proofs
+and network isolation still need independent tests.
 
-**Exit** — document trust anchors, provisioning, rotation, compromise recovery,
-supported targets and unavailable states. Resolve local versus peer evidence
-requirements explicitly. Approve a concrete freshness protocol and maximum
-staleness per protected action before enabling it. Keep each unresolved
-capability disabled.
+- [x] Document the trust anchors, failure modes and proposed witness protocol.
+- [x] Exercise the proposed limits with a controlled clock and the 6A evaluator.
+- [x] Record all five required platforms, compare documented attestation
+      options and propose witness and recovery thresholds for testing.
+- [ ] Review the candidate [thresholds and limits](../docs/adr/0003-e2ee-roots-of-trust.md#review-and-implementation-gates).
+      Keep unresolved capabilities disabled. Require reviewed encodings,
+      domain separation, versions and test vectors before any signed object.
 
 ## 6C — Verify executable code and device state
 
@@ -133,9 +134,12 @@ capability disabled.
 2. Establish trust through the OS or another independently trusted verifier.
    A process checking its own hash cannot bootstrap this guarantee. Specify
    which measurements each platform enforces at launch, what changes invalidate
-   them, and how keys become unavailable after failure. If peer attestation is
-   required, verify its chain, freshness, measurement policy and device-key
-   binding independently of the server. Attestation has a time-of-check limit
+   them, and how keys become unavailable after failure. Evaluate remote
+   evidence independently on each required target, including ordinary
+   consumer and managed installations. For attested admissions verify
+   the chain, freshness, measurement policy and device-key binding. Block
+   unreviewed configurations and reject attempts to negotiate weaker checks.
+   Attestation has a time-of-check limit
    ([RFC 9334 §10](https://www.rfc-editor.org/rfc/rfc9334.html#section-10)).
 3. Extend the existing root rotation and pairing flows with authenticated,
    monotonic device roster revisions. Bind identity, device key, status and
@@ -184,8 +188,10 @@ target. Keep the [packaging gates](PLAN_E2EE_IMPL.md#phase-55--packaged-cross-pl
       unsupported policies until a reviewed selective-disclosure design exists.
 - [ ] Pin verified revisions and predecessor digests locally. Reject rollback
       and quarantine conflicting successors. A server-selected winner cannot
-      resolve conflicting signed histories. Define authenticated recovery and
-      ownership succession with visible confirmation.
+      resolve conflicting signed histories. Preserve ordinary signed
+      succession. Separately review the [owner-loss proposal](../docs/adr/0003-e2ee-roots-of-trust.md#recovery-after-owner-loss).
+      Test preauthorization, collusion, competing intents, one-time policy
+      consumption and the absence of automatic key or history access.
 
 **Exit** — replay identical fixtures through the native evaluator and server
 projection. Cross-guild substitution, missing denies, unauthorized promotions,
@@ -254,12 +260,12 @@ minimums. Exercise multi-device removal, concurrent changes and restart.
 
 Keep the latest authenticated guild, device and group checkpoints across
 restarts. A higher revision number alone cannot establish a valid successor.
-The proposed witness must observe authorized changes independently, record
-one consistent accepted history per scope and serve verifiable current heads.
-Define when a change becomes effective and show pending status until that
-point. A witness that only repeats the operator's view cannot detect suppression.
-Use an existing reviewed consistency mechanism. Record the witness's privacy,
-availability and compromise assumptions in the ADR.
+Evaluate the [three-of-four design](../docs/adr/0003-e2ee-roots-of-trust.md#why-three-of-four)
+with one faulty operator. Verify consensus finality and direct publication
+when the Filament operator drops all traffic. Distinguish pending intent,
+durable quorum confirmation and completed MLS eviction. Test split views,
+failure during reconfiguration and loss of quorum. Run the [load trials](../docs/adr/0003-e2ee-roots-of-trust.md#load-and-outage-trials)
+before approving the 30-second and 5-second windows.
 
 | Native state | Permitted behavior |
 | --- | --- |
@@ -350,7 +356,7 @@ target. Record any skipped target as unavailable.
 
 Update the [threat model](../docs/THREAT_MODEL.md), [security contract](../docs/SECURITY.md),
 protocol, API, gateway manifest and platform matrix with each implemented
-behavior. Reconcile the ADR's private-handshake description with the current
-public Commit framing before choosing an extension. Follow [AGENTS.md §9](../AGENTS.md)
+behavior. Resolve the [proposed framing amendment](../docs/adr/0003-e2ee-roots-of-trust.md#scope-and-existing-decisions)
+before choosing a public extension. Follow [AGENTS.md §9](../AGENTS.md)
 for any new crypto dependency, token or event compatibility change, privileged
 Tauri API, unsafe Rust, SFU replacement or relaxation of limits.

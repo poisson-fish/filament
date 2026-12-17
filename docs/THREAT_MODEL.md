@@ -4,6 +4,21 @@ Core platform contract established in Phase 0; E2EE contract established by `PLA
 
 > **E2EE Section Ratification (Phase 0):** The E2EE threats, security goals, mitigations, residual risks, and non-goals below have been verified against `PLAN_E2EE.md` v2.1 and ratified as the binding threat model for all E2EE implementation phases. See [ADR 0001](adr/0001-e2ee-mls-openmls.md) for the protocol-stack decision that underpins these mitigations.
 
+## Proposed Phase 6B trust boundaries
+
+[ADR 0003](adr/0003-e2ee-roots-of-trust.md) proposes additional safeguards
+for encrypted guilds. The original ratification does not cover this proposal.
+The [local examples](../crates/filament-core/src/encrypted_channel/tests/trust.rs)
+assume verified inputs. Live clients still lack these guarantees.
+
+| Threat | Proposed response | Remaining exposure |
+| --- | --- | --- |
+| Targeted signed build or copied device verdict | Verify local execution on all five targets. Enforce the pinned peer policy and reject downgrade | Verifiers can correlate attempts. Devices can be compromised after admission |
+| Forged founder or owner reset | Verify genesis independently and require signed succession or a preauthorized recovery policy | If recovery is unavailable a new guild may be necessary |
+| Trustee collusion or duplicate approvals | Require two distinct preauthorized roots from three, a separate successor and fresh consensus on the exact change | Two trustees with a willing successor could seize governance. Recovery cannot reconstruct old keys |
+| Operator hides a ban or replays evidence | Publish directly to independent witnesses. Stop by the [action deadline](adr/0003-e2ee-roots-of-trust.md#maximum-age-at-use) or immediately on known loss | An isolated sender can act until expiry. Uncommitted intent has no global deadline |
+| Witnesses collude, fork or go offline | Require three matching confirmations from four independent operators. Quarantine conflicting finalized views and suspend on expiry | Each operator sees relationships and timing. More than one faulty operator exceeds the design assumption |
+
 ## Trust Boundaries
 - Internet clients to Filament server.
 - Filament clients consuming server-provided data (malicious server model).
@@ -91,7 +106,7 @@ E2EE abuse cases (`PLAN_E2EE.md`):
     and enforcement at each MLS transition and message receipt.
 - Delivery withholding and reordering:
   - adversary drops, delays, reorders, or selectively delivers ciphertext.
-  - mitigation contract: detectable, not preventable — MLS epoch + per-sender generation counters drive a "messages may be missing" indicator; stalled Remove commits trigger a bounded-latency fail-closed send block. Documented residual risk.
+  - MLS epoch and generation gaps warn of possible loss. Authenticated pending removals block sends. Complete suppression of a proposal or a message tail can leave no local evidence.
 - Downgrade and trust-indicator spoofing:
   - adversary flips `crypto`/routing hints or serves plaintext records into an E2EE conversation to trick clients or users.
   - mitigation contract: crypto mode is a pinned conversation/channel invariant; encryption badges derive only from local cryptographic verification; server-field/local-verification mismatches fail closed and never fall back to plaintext.
@@ -103,7 +118,7 @@ E2EE abuse cases (`PLAN_E2EE.md`):
   - mitigation contract: web clients are excluded from E2EE in v1; E2EE code executes only in signed packaged builds with locally bundled assets; packaged clients are prohibited from remote-loading application code from the server; web rendering of E2EE conversations is a fail-closed capability state with no plaintext fallback.
 - Release-pipeline and update-channel compromise:
   - adversary compromises build infrastructure or signing keys to ship a malicious signed build, or downgrades clients to a vulnerable version.
-  - mitigation contract: signing converts silent per-user substitution into an all-users, auditable artifact; signed update manifests with downgrade protection; reproducible builds enable third-party source-to-binary verification; binary transparency is roadmapped. Residual: build machines and signing-key custody remain disclosed trust dependencies.
+  - Signed metadata and rollback protection reduce substitution risk. A compromised signer can target an individual. Independent verification, reproducible builds and release transparency address different parts of that risk.
 - Webview compromise in packaged clients:
   - attacker achieves script execution in the client webview (renderer bug, content-safety bypass) and attempts key theft.
   - mitigation contract: MLS state and key operations are confined to the native Rust core behind a narrow, typed IPC surface (ciphertext in, plaintext out); key material never enters the JS heap; safe-token markdown rendering limits the injection surface. Residual: a compromised webview can read plaintext currently rendered on screen.
@@ -124,7 +139,7 @@ E2EE abuse cases (`PLAN_E2EE.md`):
 - Post-compromise security: one-time state theft stops working after the victim's next update/commit round trip.
 - Membership integrity: the server can never expand a group's read audience; server-initiated changes are removal-only and client-validated.
 - Encryption-state integrity: trust indicators derive from local verification only, never from server-supplied fields.
-- Delivery integrity: withheld or dropped messages are detectable.
+- Delivery integrity: warn about observable gaps and suspend affected operations when current authority cannot be verified.
 - Retention minimization: server holds E2EE ciphertext transiently (mailbox model), shrinking the harvest surface.
 - Authenticated disappearing timers additionally shorten both opaque mailbox
   retention and encrypted local history. A malicious server can ignore its own
@@ -151,7 +166,7 @@ E2EE abuse cases (`PLAN_E2EE.md`):
 
 ## Residual Risks (Disclosed)
 - First-contact key claims are TOFU until users verify safety numbers or key transparency ships (Phase 8).
-- The server can withhold or reorder ciphertext — detectable, not preventable.
+- The server can withhold or reorder ciphertext. Clients may never detect a withheld tail.
 - Packaged-client build integrity is a trust dependency: build machines and signing keys can be compromised. Mitigated by signed releases, downgrade-protected updates, reproducible builds, and (roadmap) binary transparency; signing alone proves origin, not honesty.
 - A compromised webview/renderer can read plaintext currently displayed, even though key material is isolated in the native core.
 

@@ -73,8 +73,8 @@ message- and commit-mailbox authentication/decryption processing, and native
 MLS client checkpoints with bounded multi-device membership churn are
 implemented as of 2026-07-21. Two-user desync recovery also validates signed
 GroupInfo and external commits against pinned identities through an isolated,
-acceptance-gated checkpoint. ADR
-ratification is complete, while threat-model ratification remains open.
+acceptance-gated checkpoint. [ADR 0001](adr/0001-e2ee-mls-openmls.md)
+and the original [threat model](THREAT_MODEL.md) cover the Phase 0 baseline.
 The Phase 3 native core now supports bounded, explicitly root-pinned group-DM
 creation, participant Add, and all-device cryptographic eviction; server-side
 group membership orchestration is implemented for bounded groups. Delivery
@@ -88,18 +88,35 @@ authenticated endpoint exposes only its public identity, and the crypto API
 can sign only bounded Remove proposals. Policy-triggered proposal generation
 and bounded encrypted-channel membership orchestration are now implemented;
 large-group performance validation remains pending.
-The packaged client now has a validated, capability-oriented native command
-host, but the final Tauri adapter is supply-chain blocked: Tauri 2.11.5 does not
-pass the repository's advisory/license gates. Production launcher/backend and
-end-to-end UI wiring remain unfinished, so E2EE is not yet generally available.
-Items below remain binding for later phases; the exact completed/remaining
-split is maintained in `plans/PLAN_E2EE_IMPL.md`.
+[ADR 0002](adr/0002-packaged-client-platforms.md) governs the packaged
+Tauri host and its scoped exceptions. Production E2EE remains gated. The
+[implementation log](../plans/PLAN_E2EE_IMPL.md) tracks current coverage.
+
+### Proposed trust requirements for encrypted guilds
+
+[ADR 0003](adr/0003-e2ee-roots-of-trust.md) records the five required
+targets. The [6B fixtures](../crates/filament-core/src/encrypted_channel/tests/trust.rs)
+model policy with preverified inputs. They confer no runtime authority.
+No platform currently qualifies for protected guilds.
+
+- Verify installed and running code before key use. Assess peer attestation
+  separately on each platform. Require a reviewed policy, certified device,
+  current eligibility and explicit admission. Never bypass required evidence.
+- Verify first contact and guild genesis independently. Preserve two-party
+  owner succession. The [owner-loss proposal](adr/0003-e2ee-roots-of-trust.md#recovery-after-owner-loss)
+  requires advance designation, two distinct trustee approvals and separate
+  acceptance. It grants no automatic keys or history. Without a valid
+  recovery or transfer, require new genesis and fresh groups.
+- Test a quorum of three out of four independent witnesses for current
+  guild, device and group state. Enforce the [limits at use](adr/0003-e2ee-roots-of-trust.md#maximum-age-at-use),
+  including retries and ongoing media. Known revocation blocks affected uses
+  immediately. A reconciliation deadline cannot extend freshness.
 
 ### Protocol Stack
 - Single vetted stack: MLS (RFC 9420) via OpenMLS for all E2EE domains — 1:1 DMs (2-member groups), group DMs, guild encrypted channels, and calls. No bespoke ratchets, key schedules, or parallel crypto stacks.
 - Baseline ciphersuite: `MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519` (0x0003).
 - Ciphersuite agility is mandatory in all wire formats and stored state; hybrid post-quantum key establishment (X25519+ML-KEM via HPKE) is a planned fast-follow once standardized and vetted.
-- Application messages are transported as MLS `PrivateMessage`. Commits use
+- Application messages use MLS `PrivateMessage`. Proposals and commits use
   signed MLS `PublicMessage` framing so clients can reject contradictory
   sender/group/epoch routing hints before consuming handshake state; commit
   path secrets remain MLS-encrypted, and the server never parses MLS interiors
@@ -283,7 +300,7 @@ split is maintained in `plans/PLAN_E2EE_IMPL.md`.
 ### Packaged Client Architecture
 - E2EE-capable clients must bundle UI assets inside the signed package and serve them from the local application protocol. Remote-loading application code from the server (e.g. a desktop shell pointed at the hosted web UI) is prohibited — it reintroduces the web trust model.
 - MLS state and all key operations run in the native host process (shared Rust core) behind a narrow, typed IPC surface: commands and ciphertext in, plaintext and verified state out. Key material never enters the webview/JS heap.
-- Mobile clients follow the same pattern via FFI bindings to the shared Rust core, with platform keystores for custody.
+- Mobile clients use the same Tauri host boundary and Rust core, with platform keystores for custody.
 - Keys are device-bound, never account-bound: valid account credentials in a non-E2EE-capable client (e.g. a browser session) confer no decryption capability; only paired, certified devices decrypt.
 
 ### Moderation Contract (E2EE)
@@ -405,5 +422,5 @@ split is maintained in `plans/PLAN_E2EE_IMPL.md`.
 ### Supply Chain (E2EE Additions)
 - Dependency gate before implementation: `cargo audit` plus `cargo vet` (or equivalent), pinned and hash-locked dependencies, license compatibility gate (OpenMLS is MIT), and external audit status review.
 - E2EE-capable clients require signed releases and update-channel integrity (signed manifests, downgrade protection).
-- Code signing is necessary but not sufficient: it proves origin, not honesty. It converts per-user, per-load targeted code substitution into a release-pipeline compromise that ships an auditable artifact to all users. Build machines and signing-key custody remain disclosed trust dependencies.
+- Signatures authenticate provenance. A compromised signer can still target one installation. Build machines, key custody and independent verification of loaded code remain trust dependencies.
 - Reproducible builds let third parties verify that signed binaries match public source; binary transparency for client releases is the roadmap endpoint.

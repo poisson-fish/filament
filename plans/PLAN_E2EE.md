@@ -127,7 +127,7 @@ The unified SolidJS frontend is retained across web, desktop, and mobile. E2EE c
   - Crypto core placement: OpenMLS and all key/state operations run in the Rust host process — not as WASM inside the webview. The webview communicates with the core over a narrow, typed IPC surface: commands and ciphertext in, plaintext and verified state out.
   - Key material never enters the JS heap. This shrinks the blast radius of any webview compromise (XSS, renderer bug, content-safety bypass) from "steal keys" to "read plaintext currently on screen."
 - Mobile (secure packaged-chat foundation in E2EE Phase 5.5; broader product work remains in main-plan Phase 9):
-  - same shared Rust core over FFI (Swift/Kotlin bindings); platform keystores for custody; the same narrow-boundary discipline between UI and core.
+  - Follow [ADR 0002](../docs/adr/0002-packaged-client-platforms.md) for the shared Tauri mobile host, native Rust boundary and platform keystores.
 - Device-bound keys:
   - decryption capability follows paired, certified devices — never account credentials. Account login in a non-capable client (e.g. the web app) confers nothing.
 - Update integrity:
@@ -320,12 +320,12 @@ Exit criteria:
 - Insertable-streams verification matrix complete (WebView2 / WKWebView / WebKitGTK); native media path exercised on any platform lacking webview support.
 
 ### Phase 5.5: Packaged Cross-Platform Clients
-- Ship locally bundled, installable clients for Linux, macOS, Windows, and Android; target iOS when its toolchain, signing, secure-storage, and native-core integration gates can be met without weakening the security model.
+- Ship locally bundled, installable clients for macOS, Windows, Linux, iOS and Android. All five targets are required.
 - Reuse the shared Rust E2EE core behind narrow typed adapters, with device-bound platform keystores, authenticated networking, encrypted local state, and no remotely loaded application code.
 - Native clients use bounded authenticated WSS events only as coalesced wake signals for immediate durable-mailbox drains; periodic mailbox reconciliation remains for missed events and offline recovery.
 - Calls remain disabled independently on any target until that target's Phase 5 media path and final packaged-client probes pass; messaging must never fall back to plaintext.
 Exit criteria:
-- Linux, macOS, Windows, and Android artifacts install and complete the packaged E2EE messaging smoke suite; iOS does the same or has a documented, owner-reviewed feasibility blocker and retained implementation path.
+- All five targets install and complete the packaged E2EE messaging smoke suite. Require signed device packages and physical testing on iOS and Android.
 - Every shipping target passes asset-origin/navigation, IPC/FFI key-isolation, secure-storage, hostile-server, artifact-integrity, and upgrade/downgrade tests.
 
 ### Phase 6: Guild Encrypted Channels
@@ -371,7 +371,7 @@ Cross-system:
    - Option A: accept MLS in-group non-repudiation (recommended; record in ADR).
    - Option B: pursue deniable-authentication variants (rejected complexity for v1).
 3. Message franking / verifiable abuse reports: v1.5 candidate — decide after Phase 3 telemetry on report volume.
-4. Guild encrypted channel size ceiling: initial hard cap (e.g. 1–5k leaves) vs. uncapped with perf gates.
+4. Keep 100 users and 200 leaves as hard limits. Larger groups require separate performance and security review.
 5. Web client future: permanent exclusion vs. an explicitly disclosed degraded tier. Realistic revisit paths: a Code-Verify-style build-integrity extension, or Isolated Web Apps / signed web bundles if they standardize beyond Chromium — both effectively reinvent packaged distribution, and browser key storage remains weaker than OS keystores. Any web tier would ship as disclosed-degraded; parity is off the table.
 6. Baseline suite: 0x0003 (X25519/ChaCha20-Poly1305, recommended for library maturity and performance) vs. 0x0006 (X448, larger margin, weaker ecosystem support).
 7. Read receipts / typing indicators in E2EE conversations: ship-at-all decision.
@@ -379,14 +379,16 @@ Cross-system:
 9. Automated moderation bots as visible members of encrypted channels: allow (workspace opt-in, disclosed in member list and channel header) vs. disallow (human moderators only). If allowed, define bot-hosting custody requirements (plaintext access must not co-reside with the message server).
 
 ## Immediate Next Slice
-The [6A evaluator](PLAN_E2EE_HOSTILE_SERVER.md#6a--separate-reading-writing-and-admission)
-runs only on local Rust fixtures. Next, document the [6B trust decisions](PLAN_E2EE_HOSTILE_SERVER.md#6b--establish-the-roots-of-trust)
-before connecting policy evaluation to real groups. Peer execution evidence,
-independent freshness verification and ownership recovery remain open.
+Start [6C](PLAN_E2EE_HOSTILE_SERVER.md#6c--verify-executable-code-and-device-state)
+with the [five platform probes](../docs/adr/0003-e2ee-roots-of-trust.md#platform-feasibility).
+Require local execution integrity everywhere. Establish the evidence each
+platform can provide before deciding which remote checks are feasible.
+The proposed witness quorum, recovery approvals and time limits remain
+under review. The 6A evaluator and 6B examples run only in tests.
 
 ## Appendix: Revision Notes (v2.2)
 - Added Phase 5.5 to make production packaged clients an explicit prerequisite for guild-channel work instead of leaving launcher, platform storage, native-core integration, and artifact verification implicit.
-- Set Linux, macOS, Windows, and Android as initial required targets. iOS is an explicit target with a documented feasibility gate; its absence cannot be silently treated as completion.
+- On 2026-12-16 the maintainer made iOS a required target alongside macOS, Windows, Linux and Android.
 - Kept media capability fail-closed and independently gated per platform so packaging cannot introduce an unencrypted call fallback.
 
 ## Appendix: Revision Notes (v2.1)

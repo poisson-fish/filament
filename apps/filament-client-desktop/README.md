@@ -13,6 +13,9 @@ no filesystem, shell, updater, opener, clipboard, or general network plugin.
 - Native IPC request bodies are capped at 16 KiB before command dispatch.
 - Runtime navigation permits only Tauri's exact local-bundle origins. The
   HTTPS development origin is compiled in only for development builds.
+- All five packaged targets are required. The [Phase 6B assessment](../../docs/adr/0003-e2ee-roots-of-trust.md#platform-feasibility)
+  separates local verification from remote attestation. No target has
+  qualified for protected guilds yet.
 - CI builds the exact Ubuntu 24.04 x86-64, macOS 15 Apple-silicon and Intel,
   Windows x86-64, Android API 36 arm64, and iOS 17 Apple-silicon simulator
   paths declared in `platform-support.json`.
@@ -221,12 +224,10 @@ The resulting signed `.app` and `.ipa` must pass `verify:package` with
 credentials and provisioning profiles must never be copied into the source
 tree or local web bundle.
 
-The current development host has Android SDK 35 but lacks the pinned NDK, API
-36, build-tools 36, and Android Rust target. It also has only Apple
-command-line tools, not full Xcode or an iPhone SDK. Those local toolchain
-gaps do not change the required Android target or the now-CI-exercised,
-feasibility-gated iOS simulator path. Signed device/IPA evidence remains
-pending external Apple credentials and owner review.
+Android and iOS both require signed arm64 device packages and physical
+device evidence for release. Simulator CI covers installation and launch
+only. Signing credentials stay in the protected release environment.
+Missing device evidence leaves the corresponding release gate open.
 
 ## Verified evidence
 

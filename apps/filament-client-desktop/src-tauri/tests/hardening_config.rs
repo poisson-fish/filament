@@ -289,11 +289,6 @@ fn packaged_platform_contract_is_explicit_and_fail_closed() {
         ["android", "ios", "linux", "macos", "windows"]
     );
 
-    for required in ["linux", "macos", "windows", "android"] {
-        assert_eq!(targets[required].requirement, "required");
-    }
-    assert_eq!(targets["ios"].requirement, "feasibility_gated");
-
     assert_eq!(targets["linux"].minimum_os, "ubuntu_24_04_lts");
     assert_eq!(targets["linux"].architectures, ["x86_64"]);
     assert_eq!(targets["linux"].package_formats, ["deb", "appimage"]);
@@ -326,6 +321,7 @@ fn packaged_platform_contract_is_explicit_and_fail_closed() {
     assert_eq!(targets["ios"].key_custody, "keychain");
 
     for target in targets.values() {
+        assert_eq!(target.requirement, "required", "{}", target.target);
         assert_eq!(target.media, "disabled_until_packaged_probe_passes");
         assert!(!target.webview.is_empty());
     }
