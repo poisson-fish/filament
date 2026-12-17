@@ -213,3 +213,103 @@ fn revoked_endpoint_cannot_receive_history_backup_or_pairing_secrets() {
     assert!(restore_authorized_backup(&dest, &roster, &b, pass, backup.as_bytes()).is_err());
     assert!(dest.list_keys().unwrap().is_empty());
 }
+
+#[test]
+fn contact_requires_independent_pin_two_live_signers_and_fresh_challenges() {
+    use super::contact::{ContactChallenge, ContactVerification};
+    let (_, alice, _, ar) = setup();
+    let (root, bob, unknown, mut br) = setup();
+    assert!(ContactVerification::begin(&ar, &br, ar.pin()).is_err());
+    assert!(ContactVerification::begin(&ar, &ar, ar.pin()).is_err());
+    assert!(ContactChallenge::try_from(&[0; 32][..]).is_err());
+    let begin = || ContactVerification::begin(&ar, &br, br.pin()).unwrap();
+    let left = begin();
+    let right = ContactVerification::begin(&br, &ar, ar.pin()).unwrap();
+    let a = left.challenge();
+    let b = right.challenge();
+    assert!(begin().approve(&unknown, &ar, &br, b).is_err());
+    let (ours, send) = left.approve(&alice, &ar, &br, b).unwrap();
+    let (theirs, response) = right.approve(&bob, &br, &ar, a).unwrap();
+    let retry = || begin().approve(&alice, &ar, &br, b).unwrap().0;
+    assert!(retry().finish(&ar, &br, &response).is_err());
+    assert!(retry().finish(&ar, &br, &send).is_err());
+    assert!(retry().finish(&ar, &br, &response[..89]).is_err());
+    let mutual = ours.finish(&ar, &br, &response).unwrap();
+    assert!(mutual.is_current(&ar, &br));
+    assert!(theirs.finish(&br, &ar, &send).unwrap().is_current(&br, &ar));
+    let pending = retry();
+    br.apply(&br.revoke(&root, &bob, bob.device_id()).unwrap())
+        .unwrap();
+    assert!(!mutual.is_current(&ar, &br));
+    assert!(pending.finish(&ar, &br, &response).is_err());
+}
+
+#[test]
+fn self_sync_is_private_and_bound_to_the_exact_active_set() {
+    use crate::conversation::self_sync::{Preference, SelfSyncId};
+    let (root, first, second, mut roster) = setup();
+    let (_, foreign, _, _) = setup();
+    let active = second.device_id();
+    let key = |device: &MlsDevice| {
+        generate_key_package_batch(device, 1)
+            .unwrap()
+            .remove(0)
+            .blob
+    };
+    let package = key(&second);
+    let a = MlsClientState {
+        device: first,
+        conversations: vec![],
+    };
+    let b = MlsClientState {
+        device: second,
+        conversations: vec![],
+    };
+    let packages = [package];
+    assert!(SelfSyncId::create(&a, &roster, &packages).is_err());
+    roster
+        .apply(
+            &roster
+                .enroll(&root, &a.device, b.device.certificate())
+                .unwrap(),
+        )
+        .unwrap();
+    assert!(SelfSyncId::create(&a, &roster, &[key(&foreign)]).is_err());
+    assert!(SelfSyncId::create(&a, &roster, &[key(&a.device)]).is_err());
+    let (id, a, welcome) = SelfSyncId::create(&a, &roster, &packages).unwrap();
+    let (other, _, _) = SelfSyncId::create(&a, &roster, &[key(&b.device)]).unwrap();
+    assert!(other.join(&b, &roster, &welcome).is_err());
+    let b = id.join(&b, &roster, &welcome).unwrap();
+    assert!(id.join(&b, &roster, &welcome).is_err());
+    let pin = roster.pin();
+    let db = InMemoryKeyStore::new();
+    crate::persist_mls_client_state(&db, &b.device, &[]).unwrap();
+    drop(b);
+    let b = crate::load_mls_client_state(&db).unwrap();
+    let id = SelfSyncId::from_pin(id.nonce(), pin, &roster).unwrap();
+    let preference = Preference::ContactMuted(foreign.user_id(), true);
+    let (a, ciphertext) = id.seal(&a, &roster, preference).unwrap();
+    assert!(other.open(&b, &roster, &ciphertext).is_err());
+    let mut corrupt = ciphertext.clone();
+    corrupt[100] ^= 1;
+    assert!(id.open(&b, &roster, &corrupt).is_err());
+    let (b, sender, value) = id.open(&b, &roster, &ciphertext).unwrap();
+    assert_eq!(sender, a.device.device_id());
+    assert_eq!(value, preference);
+    assert!(id.open(&b, &roster, &ciphertext).is_err());
+    let (b, packet) = id
+        .seal(&b, &roster, Preference::Notifications(false))
+        .unwrap();
+    assert_eq!(
+        id.open(&a, &roster, &packet).unwrap().2,
+        Preference::Notifications(false)
+    );
+    roster
+        .apply(&roster.revoke(&root, &a.device, active).unwrap())
+        .unwrap();
+    assert!(SelfSyncId::from_pin(id.nonce(), pin, &roster).is_err());
+    assert!(id.seal(&a, &roster, preference).is_err());
+    assert!(id.seal(&b, &roster, preference).is_err());
+    assert!(id.open(&a, &roster, &packet).is_err());
+    assert!(a.conversations.is_empty() && b.conversations.is_empty());
+}

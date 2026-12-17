@@ -2,6 +2,8 @@
 //! Each operation needs both the identity root and an exact live predecessor signer.
 //! The log is portable. Its trusted head must live outside the portable backup.
 
+pub mod contact;
+
 use std::collections::HashMap;
 
 use ed25519_dalek::{Signature, Signer as _, VerifyingKey};
@@ -228,6 +230,14 @@ impl DeviceRoster {
                     .get(&id)
                     .is_some_and(|entry| !entry.revoked && &entry.certificate == certificate)
             })
+    }
+
+    pub(crate) fn active_count(&self) -> usize {
+        self.entries.values().filter(|entry| !entry.revoked).count()
+    }
+
+    pub(crate) const fn head_digest(&self) -> [u8; 32] {
+        self.pin.digest
     }
 
     pub(crate) fn same_deployment(&self, other: &Self) -> bool {

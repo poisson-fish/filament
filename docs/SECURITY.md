@@ -178,6 +178,23 @@ history and backup APIs are opt-in Rust paths under review. Existing DM
 paths retain their prior trust model. No production signing keys, automatic
 bootstrap, privileged IPC, updater or protected guild admission were added.
 
+[Contact approval](../crates/filament-e2ee/src/identity/roster/contact.rs)
+requires an independent peer pin. Two active devices of different identities
+must each approve the same two roster heads with fresh 32-byte challenges.
+Each 90-byte proof carries a canonical signer ID and Ed25519 signature under
+the contact-specific v1 domain. The signed input binds both heads and both
+challenges in signer-first order. Consume the pending comparison once.
+Any change suspends the relationship. Server friendship rows supply no proof.
+
+[Private settings](../crates/filament-e2ee/src/conversation/self_sync.rs)
+use a separate MLS group with a purpose prefix, pinned nonce and roster
+digest in the group ID. Require every active device of exactly one identity
+and rebuild after any roster change. A 29-byte typed value can only set
+notifications or a contact mute flag. A sync message cannot set trust,
+authorize enrollment or change membership. Adopt accepted state and its
+preference together before use. These are offline Rust interfaces. Transport,
+durable delivery order and account-facing integration remain gated.
+
 The platform record cannot prove directory freshness or prevent joint
 rollback of both stores. A server can hide a same-root revocation. Protected
 guilds still require independent evidence.

@@ -184,11 +184,10 @@ development checks. No authenticated five-platform user run has been recorded.
    Add, Welcome, history, backup and recovery operations. A device that held a copy of the
    identity root may be able to certify more devices. Require a reviewed root
    replacement and peer re-verification path for suspected root compromise.
-4. Separate verified contacts and trust pins from server friendship rows.
-   Require evidence from both identities for mutual friendship. Use an
-   isolated self-device MLS group for private synchronized preferences and
-   contact state after revocation works. Membership in that group cannot
-   independently authorize device enrollment.
+4. Connect the tested mutual contact and isolated self-device MLS APIs
+   to reviewed native comparisons, durable delivery and user-facing flows.
+   Preserve the separation between server friendship and local trust.
+   Group membership must never independently authorize device enrollment.
 
 **Exit** — run installed-package tests for tampered assets, rollback, revoked
 release, invalid credentials and stale device lists. Test

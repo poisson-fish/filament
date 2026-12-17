@@ -4,6 +4,8 @@
 //! only. This module checks every hint against the locally pinned conversation
 //! and MLS-authenticated state before releasing plaintext.
 
+pub mod self_sync;
+
 use std::collections::{BTreeMap, HashMap};
 
 use ed25519_dalek::VerifyingKey;
