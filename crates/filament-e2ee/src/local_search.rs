@@ -207,7 +207,7 @@ impl LocalSearchIndex {
         let documents = searcher
             .search(
                 &BooleanQuery::from(clauses),
-                &TopDocs::with_limit(query.limit),
+                &TopDocs::with_limit(query.limit).order_by_score(),
             )
             .map_err(|_| LocalSearchError::IndexUnavailable)?;
         let mut hits = Vec::with_capacity(documents.len());

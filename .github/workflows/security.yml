@@ -72,7 +72,7 @@ jobs:
       - name: Install cargo-deny
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deny
+          tool: cargo-deny@0.22.3
 
       - name: Install cargo-vet
         uses: taiki-e/install-action@v2
@@ -88,7 +88,7 @@ jobs:
         run: cargo audit
 
       - name: License/source/bans policy
-        run: cargo deny check --config cargo-deny.toml
+        run: cargo deny --config cargo-deny.toml check
 
       - name: Reviewed dependency intake policy
         run: cargo vet --locked

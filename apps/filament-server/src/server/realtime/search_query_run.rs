@@ -84,7 +84,7 @@ pub(crate) fn run_search_query_against_index(
 
     let boolean_query = BooleanQuery::from(clauses);
     let top_docs = searcher
-        .search(&boolean_query, &TopDocs::with_limit(limit))
+        .search(&boolean_query, &TopDocs::with_limit(limit).order_by_score())
         .map_err(|_| AuthFailure::Internal)?;
 
     let mut message_ids = Vec::with_capacity(top_docs.len());

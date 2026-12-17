@@ -6,7 +6,7 @@
 
 This document records the supply-chain review state for the E2EE dependency
 tree (OpenMLS and its transitive dependencies). `cargo audit`,
-`cargo deny check --config cargo-deny.toml`, and `cargo vet --locked` are
+`cargo deny --config cargo-deny.toml check`, and `cargo vet --locked` are
 enforced in CI.
 
 ## OpenMLS Dependency Tree
@@ -132,6 +132,13 @@ and root-certificate data packages that did not satisfy the license policy.
 
 ## cargo-deny Configuration
 
+CI pins cargo-deny 0.22.3. Its global `--config` option precedes `check`.
+The current checker also enforces soundness advisories. Updating Tokio,
+rustix, event-listener and both in-memory Tantivy users removes five of
+those warnings, including both notices for lru. GLib 0.18.5 remains on the
+approved GTK3 exception documented above. An audit with zero vulnerabilities
+can still report this separate warning.
+
 The existing `cargo-deny.toml` general allowlist covers OpenMLS itself (MIT).
 Three exact-version exceptions allow MPL-2.0 only for `hpke-rs 0.8.3`,
 `hpke-rs-crypto 0.8.1`, and `hpke-rs-rust-crypto 0.8.1`. Version changes fail
@@ -195,7 +202,7 @@ license location, and immutable crates.io source-archive URLs.
 
 ```bash
 # License, ban, and source gate
-cargo deny check --config cargo-deny.toml
+cargo deny --config cargo-deny.toml check
 
 # Advisory gate
 cargo audit
