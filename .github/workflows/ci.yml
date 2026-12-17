@@ -599,6 +599,9 @@ jobs:
           test -x "$RANLIB"
           {
             echo "NDK_HOME=$NDK_HOME"
+            echo "ANDROID_USER_HOME=$HOME/.android"
+            echo "ANDROID_EMULATOR_HOME=$HOME/.android"
+            echo "ANDROID_AVD_HOME=$HOME/.android/avd"
             echo "RANLIB_aarch64_linux_android=$RANLIB"
             echo "RANLIB_x86_64_linux_android=$RANLIB"
           } >> "$GITHUB_ENV"
@@ -612,6 +615,20 @@ jobs:
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod 0660 /dev/kvm
           "$ANDROID_HOME/emulator/emulator" -accel-check
+
+      - name: Create and locate the API 36 virtual device
+        shell: bash
+        run: |
+          mkdir -p "$ANDROID_AVD_HOME"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
+            --force \
+            --name filament-api36-smoke \
+            --device pixel_6 \
+            --path "$ANDROID_AVD_HOME/filament-api36-smoke.avd" \
+            --package "system-images;android-$ANDROID_API_LEVEL;google_apis;x86_64" < /dev/null
+          test -s "$ANDROID_AVD_HOME/filament-api36-smoke.ini"
+          test -s "$ANDROID_AVD_HOME/filament-api36-smoke.avd/config.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx 'filament-api36-smoke'
 
       - name: Install locked application dependencies
         run: |
@@ -688,11 +705,6 @@ jobs:
         run: |
           df -h "$HOME"
           adb start-server
-          AVD_MANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
-          printf 'no\n' | "$AVD_MANAGER" create avd \
-            --force \
-            --name filament-api36-smoke \
-            --package "system-images;android-$ANDROID_API_LEVEL;google_apis;x86_64"
           nohup "$ANDROID_HOME/emulator/emulator" \
             -avd filament-api36-smoke \
             -port 5554 \
