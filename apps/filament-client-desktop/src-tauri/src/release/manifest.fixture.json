@@ -1,0 +1,29 @@
+{
+  "schema_version": 2,
+  "platform": "macos",
+  "architecture": "aarch64",
+  "qualification_policy": "ci_and_user_testing",
+  "local_execution": "unqualified",
+  "peer_attestation": "unreviewed",
+  "update_artifacts_enabled": false,
+  "remote_application_code_allowed": false,
+  "artifacts": [
+    {
+      "path": "macos/Filament.app/",
+      "kind": "app",
+      "bytes": 1024,
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    {
+      "path": "dmg/Filament_aarch64.dmg",
+      "kind": "dmg",
+      "bytes": 1024,
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    }
+  ],
+  "web_bundle": {
+    "file_count": 9,
+    "bytes": 1024,
+    "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+  }
+}

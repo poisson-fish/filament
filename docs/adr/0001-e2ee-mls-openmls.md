@@ -63,7 +63,7 @@ Baseline: **MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519** (0x0003).
 ### OpenMLS Dependency
 
 - **Library:** [openmls](https://github.com/openmls/openmls) — MIT licensed. Its `hpke-rs` provider dependencies are MPL-2.0 and use exact-version `cargo-deny` exceptions with binary-distribution controls.
-- **Versions:** openmls 0.8.1, openmls_traits 0.5.0, openmls_rust_crypto 0.5.1, openmls_basic_credential 0.5.0, openmls_memory_storage 0.5.0.
+- **Original versions** (see [current pins and migration evidence](../E2EE_SUPPLY_CHAIN.md) for Phase 6C) — openmls 0.8.1, openmls_traits 0.5.0, openmls_rust_crypto 0.5.1, openmls_basic_credential 0.5.0, openmls_memory_storage 0.5.0.
 - **Crypto provider:** `openmls_rust_crypto` (default) uses RustCrypto crates — no C dependencies, no `unsafe` in the crypto path.
 - **Supply chain:** the scoped license gate passes; the advisory gate remains blocked on the published HPKE/libcrux chain. See the supply-chain section below.
 

@@ -38,7 +38,7 @@ jobs:
         if: matrix.language == 'rust'
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.0
+          toolchain: 1.94.1
 
       - name: Autobuild
         uses: github/codeql-action/autobuild@v3

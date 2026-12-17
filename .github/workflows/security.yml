@@ -14,6 +14,9 @@ concurrency:
 
 jobs:
   changes:
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
@@ -55,7 +58,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.0
+          toolchain: 1.94.1
           components: clippy,rustfmt
 
       - name: Cache cargo
@@ -76,11 +79,16 @@ jobs:
         with:
           tool: cargo-vet@0.10.2
 
+      - name: Check approved maintenance window and exact versions
+        run: |
+          python3 supply-chain/test_maintenance.py
+          python3 supply-chain/check-maintenance.py
+
       - name: RustSec advisory audit
         run: cargo audit
 
       - name: License/source/bans policy
-        run: cargo deny --config cargo-deny.toml check
+        run: cargo deny check --config cargo-deny.toml
 
       - name: Reviewed dependency intake policy
         run: cargo vet --locked

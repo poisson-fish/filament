@@ -15,7 +15,6 @@ use filament_protocol::{GroupInfoResponse, MlsLeafRouting};
 use openmls::prelude::group_info::GroupInfo;
 use openmls::prelude::*;
 use tls_codec::{Deserialize as TlsDeserialize, Serialize as TlsSerialize};
-use zeroize::Zeroizing;
 
 use crate::{
     error::ConversationError,
@@ -427,6 +426,76 @@ impl core::fmt::Debug for MlsConversation {
 }
 
 impl MlsConversation {
+    /// Match every MLS leaf against one complete, independently pinned roster per user.
+    ///
+    /// # Errors
+    /// Rejects duplicate, missing, mixed-deployment, obsolete or unrelated credentials.
+    pub fn verify_rosters(
+        &self,
+        rosters: &[&crate::DeviceRoster],
+    ) -> Result<(), ConversationError> {
+        let first = rosters
+            .first()
+            .ok_or(ConversationError::UntrustedCredential)?;
+        if rosters.len() != self.pinned_roots.len() || rosters.len() > MAX_MLS_GROUP_USERS {
+            return Err(ConversationError::UntrustedCredential);
+        }
+        let mut by_user = HashMap::with_capacity(rosters.len());
+        for roster in rosters {
+            let pin = roster.identity();
+            if !first.same_deployment(roster)
+                || self.pinned_roots.get(&pin.user_id) != Some(&pin.root_key_pub)
+                || by_user.insert(pin.user_id, *roster).is_some()
+            {
+                return Err(ConversationError::UntrustedCredential);
+            }
+        }
+        for member in self.group.members() {
+            let verified = verify_member_credential(
+                &member.credential,
+                &member.signature_key,
+                &self.pinned_roots,
+            )?;
+            if !by_user
+                .get(&verified.user_id)
+                .is_some_and(|r| r.permits_key(verified.device_id, &member.signature_key))
+            {
+                return Err(ConversationError::UntrustedCredential);
+            }
+        }
+        Ok(())
+    }
+
+    /// Check current leaves and the exact recipient before constructing any Welcome.
+    ///
+    /// # Errors
+    /// A valid old KeyPackage cannot bypass a revocation.
+    pub fn create_authorized_add_device(
+        &mut self,
+        device: &MlsDevice,
+        rosters: &[&crate::DeviceRoster],
+        target: UserId,
+        blob: &[u8],
+    ) -> Result<PendingGroupCommit, ConversationError> {
+        self.verify_rosters(rosters)?;
+        let roster = rosters
+            .iter()
+            .find(|r| r.identity().user_id == target)
+            .ok_or(ConversationError::UntrustedCredential)?;
+        let peer = roster.identity();
+        let kp = parse_and_verify_keypackage(device, blob, peer)?;
+        let leaf = kp.leaf_node();
+        let verified = verify_member_credential(
+            leaf.credential(),
+            leaf.signature_key().as_slice(),
+            &self.pinned_roots,
+        )?;
+        if !roster.permits_key(verified.device_id, leaf.signature_key().as_slice()) {
+            return Err(ConversationError::UntrustedCredential);
+        }
+        self.create_add_device(device, peer, blob)
+    }
+
     pub(crate) fn recover_by_external_commit(
         self,
         recovery: &ExternalCommitRecoveryInfo,
@@ -1934,16 +2003,16 @@ impl MlsConversation {
         self.ensure_media_access(device)?;
         let epoch = self.epoch();
         let context = exporter_context(self.group_id, epoch);
-        let exported = Zeroizing::new(
-            self.group
-                .export_secret(
-                    device.provider().crypto(),
-                    MEDIA_EXPORTER_LABEL,
-                    &context,
-                    MEDIA_EXPORTER_SECRET_BYTES,
-                )
-                .map_err(|_| ConversationError::CryptoError)?,
-        );
+        // OpenMLS now returns a typed ExportedSecret that zeroizes on drop.
+        let exported = self
+            .group
+            .export_secret(
+                device.provider().crypto(),
+                MEDIA_EXPORTER_LABEL,
+                &context,
+                MEDIA_EXPORTER_SECRET_BYTES,
+            )
+            .map_err(|_| ConversationError::CryptoError)?;
         let secret = exported
             .as_slice()
             .try_into()
@@ -2914,7 +2983,10 @@ fn verify_member_credential(
     let certified_signature_key: [u8; 32] = bytes[offset..signature_key_end]
         .try_into()
         .map_err(|_| ConversationError::UntrustedCredential)?;
-    if signature_key != certified_signature_key {
+    if user_id.to_string().as_bytes() != &bytes[DEVICE_CREDENTIAL_DOMAIN.len()..user_end]
+        || device_id.to_string().as_bytes() != &bytes[user_end..device_end]
+        || signature_key != certified_signature_key
+    {
         return Err(ConversationError::UntrustedCredential);
     }
     offset = signature_key_end;

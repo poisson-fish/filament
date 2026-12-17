@@ -178,6 +178,29 @@ pub fn create_passphrase_backup(
     Ok(EncryptedBackup(blob))
 }
 
+/// Restore history only to an independently authorized device, never to enroll it.
+///
+/// # Errors
+/// Stale devices and backups under a different root fail before any write.
+pub fn restore_authorized_backup(
+    store: &dyn LocalKeyStore,
+    roster: &crate::DeviceRoster,
+    device: &crate::MlsDevice,
+    passphrase: &str,
+    blob: &[u8],
+) -> Result<BackupRestore, BackupError> {
+    if !roster.permits(device) {
+        return Err(BackupError::AuthenticationFailed);
+    }
+    restore_checked(
+        store,
+        device.user_id(),
+        Some(device.root_key_public()),
+        passphrase,
+        blob,
+    )
+}
+
 /// Authenticate, validate, and atomically restore a portable backup.
 ///
 /// Exact local records are idempotent. A different root identity or any
@@ -191,6 +214,16 @@ pub fn create_passphrase_backup(
 pub fn restore_passphrase_backup(
     store: &dyn LocalKeyStore,
     expected_user_id: UserId,
+    passphrase: &str,
+    blob: &[u8],
+) -> Result<BackupRestore, BackupError> {
+    restore_checked(store, expected_user_id, None, passphrase, blob)
+}
+
+fn restore_checked(
+    store: &dyn LocalKeyStore,
+    expected_user_id: UserId,
+    expected_root: Option<&[u8; 32]>,
     passphrase: &str,
     blob: &[u8],
 ) -> Result<BackupRestore, BackupError> {
@@ -210,6 +243,9 @@ pub fn restore_passphrase_backup(
         .map_err(|_| BackupError::AuthenticationFailed)?;
     let mut plaintext = Zeroizing::new(plaintext);
     let decoded = decode_payload(&mut plaintext, expected_user_id)?;
+    if expected_root.is_some_and(|root| root != &decoded.root_public_key) {
+        return Err(BackupError::AuthenticationFailed);
+    }
     let summary = BackupRestore {
         root_public_key: decoded.root_public_key,
         history_records: decoded.entries.len() - 1,

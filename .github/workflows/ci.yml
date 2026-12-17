@@ -76,7 +76,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.0
+          toolchain: 1.94.1
           components: clippy,rustfmt
 
       - name: Cache cargo
@@ -181,7 +181,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.0
+          toolchain: 1.94.1
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -307,7 +307,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.0
+          toolchain: 1.94.1
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -405,6 +405,15 @@ jobs:
       - name: Test native device eligibility and rotation recovery
         run: cargo test --locked -p filament-client-desktop-security --lib
 
+      - name: Check signed release policy against measured macOS package
+        if: matrix.architecture == 'aarch64'
+        env:
+          FILAMENT_TEST_MACOS_MANIFEST: ${{ github.workspace }}/target/package-evidence/macos-aarch64/manifest.json
+        run: cargo test --locked -p filament-client-desktop-security --lib release::tests::signed_package_rejects_changed_measurement_rollback_and_withdrawal_after_restart -- --exact
+
+      - name: Exercise Keychain session, roster and release continuity
+        run: cargo test --locked -p filament-client-desktop-security --lib os_credential_ -- --ignored
+
       - name: Upload verified macOS smoke artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -430,7 +439,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.0
+          toolchain: 1.94.1
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -568,7 +577,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.0
+          toolchain: 1.94.1
           targets: aarch64-linux-android,x86_64-linux-android
 
       - name: Cache cargo
@@ -783,7 +792,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.0
+          toolchain: 1.94.1
           targets: aarch64-apple-ios-sim
 
       - name: Cache cargo

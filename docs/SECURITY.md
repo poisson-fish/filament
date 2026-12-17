@@ -139,8 +139,44 @@ dual-signed successor observed elsewhere retires the local signer.
 Before mailbox and key work the host rechecks the binding, local signer, root
 chain, unique device IDs and signing keys. Before upload it also checks each
 KeyPackage with OpenMLS against the live credential and a corresponding
-unused private bundle. No new IPC, network endpoint, signed object or
-dependency was added.
+unused private bundle.
+
+#### Gated native verification
+
+The [offline verifier](../apps/filament-client-desktop/src-tauri/src/release.rs)
+requires an independently provisioned TUF root and minimum security version.
+Root and targets each require two of three distinct Ed25519 keys. A root
+successor needs the old and new thresholds. Each signed role and measured
+manifest is capped at 64 KiB. A bundle can carry up to 16 consecutive root
+updates. Timestamp and snapshot must bind exact versions, lengths and SHA-256
+digests. Each role version pins one byte representation. The target is
+`filament/{platform}/{architecture}/manifest-v2.json` and its closed custom
+record carries `security_version`, Unix seconds `issued_at` and `revoked`.
+The targets lifetime is at most 24 hours. The caller measures fresh package
+and web bytes using the [package verifier](../apps/filament-client-desktop/tools/verify-package.mjs).
+No target path is opened. Signed withdrawal retires the prior version across
+restart. Missing checkpoints, backward clocks and storage failures deny use.
+
+The [device log](../crates/filament-e2ee/src/identity/roster.rs) signs a
+fixed 184-byte TLS-encoded body with version 1, action, big-endian u16
+revision, predecessor digest, canonical signer and subject ULIDs, device
+key and root certificate signature. Separate root and approval domains bind
+the deployment digest, account ULID and exact identity root to that body.
+The first device approves genesis. Later records require the root and a
+previously active device. A third domain hashes the full 312-byte signed
+record in the same scope. Revocation is permanent within a log. Both IDs
+and keys stay reserved. A root can register 100 devices over its lifetime
+and carry at most 200 changes (62,400 bytes). Exhaustion denies new entries.
+
+The [native checkpoint adapter](../apps/filament-client-desktop/src-tauri/src/continuity.rs)
+stores a release floor of at most 2 KiB and a roster head of at most 1 KiB
+per scoped subject outside SQLCipher. It writes the head before history.
+An interrupted update denies access until the matching prefix is recovered.
+Obtain the current verified roster for each operation. A stale snapshot
+cannot establish freshness. The guarded Add, Welcome, recovery, pairing,
+history and backup APIs are opt-in Rust paths under review. Existing DM
+paths retain their prior trust model. No production signing keys, automatic
+bootstrap, privileged IPC, updater or protected guild admission were added.
 
 The platform record cannot prove directory freshness or prevent joint
 rollback of both stores. A server can hide a same-root revocation. Protected

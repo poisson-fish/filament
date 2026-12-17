@@ -17,11 +17,14 @@ supersedes earlier hardware and execution requirements in the dated notes.
 Keep signed distribution, peer policy review, device authorization and
 freshness separate from client testing.
 
-**Phase 6C remains open.** The [five-platform CI check](#five-platform-ci--2026-12-17)
-passed. Record user testing on the same revision and resolve the open
-dependency findings before release. Next, test signed release metadata
-and rollback rejection, then authenticate device roster changes so a
-restored backup cannot silently reauthorize a revoked device.
+**Phase 6C remains open.** The [earlier CI result](#five-platform-ci--2026-12-17)
+applies to PR #4. The [dependency update](../docs/E2EE_SUPPLY_CHAIN.md)
+cleared the 41 Rust and nine web vulnerability findings locally.
+[Offline TUF and authenticated roster checks](../docs/SECURITY.md#gated-native-verification)
+now have rollback and revocation tests. Keep protected guilds and updates
+disabled pending [qualification and integration](PLAN_E2EE_HOSTILE_SERVER.md#remaining-implementation-and-qualification).
+A CI launch or a disposable test key cannot supply the missing user tests
+or production trust roots.
 
 ## Implementation Status — 2026-07-30
 

@@ -63,8 +63,8 @@ pub use attachment::{
     MAX_ATTACHMENT_MIME_BYTES, MAX_ENCRYPTED_ATTACHMENT_BYTES, MAX_THUMBNAIL_BYTES,
 };
 pub use backup::{
-    create_passphrase_backup, restore_passphrase_backup, BackupRestore, EncryptedBackup,
-    ARGON2_BACKUP_ITERATIONS, ARGON2_BACKUP_MEMORY_KIB, MAX_BACKUP_BLOB_BYTES,
+    create_passphrase_backup, restore_authorized_backup, restore_passphrase_backup, BackupRestore,
+    EncryptedBackup, ARGON2_BACKUP_ITERATIONS, ARGON2_BACKUP_MEMORY_KIB, MAX_BACKUP_BLOB_BYTES,
     MAX_BACKUP_PASSPHRASE_BYTES, MIN_BACKUP_PASSPHRASE_BYTES,
 };
 pub use commit_mailbox::{
@@ -107,6 +107,7 @@ pub use history_sync::{
     ScannedHistorySyncOffer, DEFAULT_HISTORY_SYNC_TTL_SECS, MAX_HISTORY_SYNC_OFFER_BYTES,
     MAX_HISTORY_SYNC_PAGE_BYTES, MAX_HISTORY_SYNC_TTL_SECS,
 };
+pub use identity::roster::{DeviceRoster, RosterError, RosterPin};
 pub use identity::{
     create_root_identity_rotation_proof, safety_number, verify_device_certificate,
     verify_root_identity_rotation_chain, verify_root_identity_rotation_proof, RootIdentityKey,
@@ -144,9 +145,9 @@ pub use media::{
     MIN_MEDIA_REKEY_INTERVAL_SECS,
 };
 pub use pairing::{
-    create_pairing_transfer, PairedRootIdentity, PairingReceiver, PairingTransfer,
-    ScannedPairingOffer, DEFAULT_PAIRING_TTL_SECS, MAX_PAIRING_OFFER_BYTES,
-    MAX_PAIRING_TRANSFER_BYTES, MAX_PAIRING_TTL_SECS,
+    create_authorized_pairing_transfer, create_pairing_transfer, PairedRootIdentity,
+    PairingReceiver, PairingTransfer, ScannedPairingOffer, DEFAULT_PAIRING_TTL_SECS,
+    MAX_PAIRING_OFFER_BYTES, MAX_PAIRING_TRANSFER_BYTES, MAX_PAIRING_TTL_SECS,
 };
 pub use persistence::{
     clear_pending_keypackage_upload, load_mls_client_state, load_pending_keypackage_upload,

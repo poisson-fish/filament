@@ -262,6 +262,75 @@ impl core::fmt::Debug for MlsClientState {
 }
 
 impl MlsClientState {
+    /// Process a Welcome on an isolated checkpoint. Only return the replacement
+    /// provider after checking every leaf against the current roster set.
+    ///
+    /// # Errors
+    /// A rejected Welcome cannot consume a live private KeyPackage or replace a group.
+    pub fn join_authorized_welcome(
+        &self,
+        group_id: GroupId,
+        audience: ConversationAudience,
+        rosters: &[&crate::DeviceRoster],
+        welcome: &[u8],
+    ) -> Result<Self, crate::ConversationError> {
+        use crate::ConversationError;
+        if self.conversations.len() >= MAX_MLS_CONVERSATIONS
+            || self.conversations.iter().any(|g| g.group_id() == group_id)
+            || rosters.len() > crate::MAX_MLS_GROUP_USERS
+            || !rosters.iter().any(|r| r.permits(&self.device))
+        {
+            return Err(ConversationError::UntrustedCredential);
+        }
+        let participants = rosters
+            .iter()
+            .map(|r| r.identity())
+            .filter(|p| p.user_id != self.device.user_id())
+            .collect::<Vec<_>>();
+        let refs = self.conversations.iter().collect::<Vec<_>>();
+        let mut staged = encode_mls_client_state(&self.device, &refs)
+            .and_then(|bytes| clone_client_state(&bytes))
+            .map_err(|_| ConversationError::CryptoError)?;
+        let joined = match (audience, participants.as_slice()) {
+            (ConversationAudience::DirectMessage, [peer]) => {
+                MlsConversation::join_from_welcome(group_id, &staged.device, *peer, welcome)?
+            }
+            (ConversationAudience::GroupDm, peers) => {
+                MlsConversation::join_group_from_welcome(group_id, &staged.device, peers, welcome)?
+            }
+            _ => return Err(ConversationError::UnexpectedMembership),
+        };
+        joined.verify_rosters(rosters)?;
+        staged.conversations.push(joined);
+        Ok(staged)
+    }
+
+    /// Validate an isolated external Commit against live identities before disclosure.
+    ///
+    /// # Errors
+    /// Rejects an ineligible recovering device or any stale recovered leaf.
+    pub fn prepare_authorized_recovery(
+        &self,
+        rosters: &[&crate::DeviceRoster],
+        recovery: &ExternalCommitRecoveryInfo,
+    ) -> Result<PendingExternalCommitRecovery, crate::ConversationError> {
+        use crate::ConversationError;
+        if rosters.len() > crate::MAX_MLS_GROUP_USERS
+            || !rosters.iter().any(|r| r.permits(&self.device))
+        {
+            return Err(ConversationError::UntrustedCredential);
+        }
+        let candidate = self.prepare_external_commit_recovery_candidate(recovery)?;
+        let group = candidate
+            .state
+            .conversations
+            .iter()
+            .find(|g| g.group_id() == recovery.group_id)
+            .ok_or(ConversationError::GroupMismatch)?;
+        group.verify_rosters(rosters)?;
+        Ok(candidate)
+    }
+
     /// Build an external-commit recovery against an isolated checkpoint.
     ///
     /// The current state is not mutated. Callers submit [`PendingGroupCommit`]

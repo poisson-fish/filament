@@ -486,9 +486,9 @@ fn tauri_config_enforces_hardening_controls() {
     let notices = fs::read_to_string(root.join("THIRD_PARTY_NOTICES.txt"))
         .expect("third-party notices should exist");
     for component in [
-        "hpke-rs 0.7.0",
-        "hpke-rs-crypto 0.7.0",
-        "hpke-rs-rust-crypto 0.7.0",
+        "hpke-rs 0.8.3",
+        "hpke-rs-crypto 0.8.1",
+        "hpke-rs-rust-crypto 0.8.1",
         "cssparser 0.36.0",
         "cssparser-macros 0.6.1",
         "dtoa-short 0.3.5",

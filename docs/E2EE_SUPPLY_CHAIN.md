@@ -6,7 +6,7 @@
 
 This document records the supply-chain review state for the E2EE dependency
 tree (OpenMLS and its transitive dependencies). `cargo audit`,
-`cargo deny --config cargo-deny.toml check`, and `cargo vet --locked` are
+`cargo deny check --config cargo-deny.toml`, and `cargo vet --locked` are
 enforced in CI.
 
 ## OpenMLS Dependency Tree
@@ -17,11 +17,13 @@ The primary new cryptographic dependency is **OpenMLS** (MIT licensed), an RFC 9
 
 | Crate | Version | License | Purpose |
 |---|---|---|---|
-| `openmls` | 0.8.1 + pinned upstream fix | MIT | Main MLS library — group state, KeyPackages, commits, messages |
-| `openmls_rust_crypto` | 0.5.1 + pinned upstream fix | MIT | Default crypto provider (RustCrypto crates, no C deps) |
-| `openmls_basic_credential` | 0.5.0 + pinned upstream fix | MIT | BasicCredential + SignatureKeyPair for credential types |
-| `openmls_traits` | 0.5.0 + pinned upstream fix | MIT | Direct access to the approved provider traits used by device pairing |
-| `rusqlite` | 0.39.0 | MIT | Rust SQLCipher bindings for the device-local encrypted store |
+| `openmls` | 0.10.0-rc.3 | MIT | Main MLS library — group state, KeyPackages, commits, messages |
+| `openmls_rust_crypto` | 0.7.0-rc.3 | MIT | Default crypto provider (RustCrypto crates, no C deps) |
+| `openmls_basic_credential` | 0.7.0-rc.3 | MIT | BasicCredential + SignatureKeyPair for credential types |
+| `openmls_traits` | 0.7.0-rc.3 | MIT | Direct access to the approved provider traits used by device pairing |
+| `ed25519-dalek` | 3.0.0 | BSD-3-Clause | Strict identity and roster signature verification |
+| `tuf` | 0.3.0-beta14 | MIT/Apache-2.0 | Offline release verification, default features disabled |
+| `rusqlite` | 0.44.0 | MIT | Rust SQLCipher bindings for the device-local encrypted store |
 | `keyring` | 4.1.5 | MIT/Apache-2.0 | Cross-platform Keychain, Credential Manager, and Secret Service access |
 | `keyring-core` | 1.0.0 | MIT/Apache-2.0 | Fixed native credential-store selection on mobile targets |
 | `apple-native-keyring-store` | 1.0.1 | MIT/Apache-2.0 | Local Protected Data/Keychain custody on iOS |
@@ -50,23 +52,29 @@ The primary new cryptographic dependency is **OpenMLS** (MIT licensed), an RFC 9
 
 The general `cargo-deny.toml` allowlist remains limited to MIT, Apache-2.0,
 BSD-2-Clause, BSD-3-Clause, ISC, Unicode-3.0, and Zlib. MPL-2.0 is allowed only
-for the three exact `hpke-rs` 0.7.0 packages recorded in the exceptions table.
+for specific versions in the exceptions table.
 
-## Current Reviewed Findings
+## Current findings · 2026-12-17
 
-The generated store and fresh RustSec scans identified upstream security and
-maintenance findings in the OpenMLS provider chain. The vulnerability path is
-resolved as follows:
-
-- `openmls_rust_crypto 0.5.1` depends on the MPL-2.0 `hpke-rs` family. The
-  maintainer approved exact-version exceptions with the binary-distribution
-  controls documented below; MPL-2.0 is not generally allowlisted.
-- Published `openmls 0.8.1` pins `hpke-rs 0.6.1` and vulnerable libcrux
-  components. Until the next OpenMLS release, the complete OpenMLS crate family
-  is patched to the exact, signed upstream dependency-fix revision
-  `0e99bc8814d136f0bc7bc9ce86dd288eb32273ed`. This selects `hpke-rs 0.7.0`,
-  `libcrux-sha3 0.0.10`, and `libcrux-secrets 0.0.6`; a fresh `cargo audit`
-  reports no vulnerabilities.
+- The approved OpenMLS release candidate replaces the Git patch in both
+  lockfiles. The provider, credentials, storage and traits are pinned to
+  0.7.0-rc.3. Rust 1.94.1 is used locally, in CI and in the server image.
+  A two-member checkpoint created at `38ef0541` reopened and encrypted a
+  message with the upgraded provider. This covers that migration fixture only.
+  Reassess the release candidate and the rust-tuf beta before distribution.
+- The workspace and standalone spike each returned zero RustSec vulnerabilities.
+  Both npm audits returned zero vulnerabilities. The two critical web findings
+  are included in this remediation. No vulnerability ignore was added.
+- The five new unmaintained notices cover `chrono 0.4.43` (object storage,
+  LiveKit and TUF), `humantime 2.3.0` (object storage), `zbus_names 4.3.4`,
+  `zvariant 5.13.1` and `zvariant_derive 5.13.1` (Linux Secret Service).
+  The parent stacks lack compatible replacements. Recheck those parents
+  before 2027-01-18 UTC. The [CI guard](../supply-chain/check-maintenance.py)
+  rejects changed versions and expired exceptions. A removed ignore returns
+  immediately to normal RustSec enforcement.
+- The exact `sqlcipher-src 421.0.0` exception covers the SQLite blessing and
+  the source carrier's libtomcrypt license. The selected engine uses vendored
+  OpenSSL. See the [distribution notices](../THIRD_PARTY_NOTICES.txt).
 - `proc-macro-error2 2.0.1` remains in the libcrux/hax build-time dependency
   path and is unmaintained, but has no reported vulnerability and no available
   replacement in this provider release. `cargo-deny` carries an exact
@@ -116,9 +124,6 @@ desktop hardening tests. They expire for review on 2027-01-18 and are reviewed
 earlier when any new Tauri release is published. This is an explicit risk
 acceptance, not evidence that the affected packages were repaired or audited.
 
-The Git patch is temporary. It must be removed in favor of crates.io packages
-when OpenMLS publishes a release containing the same dependency fix.
-
 During this review, patchable advisories were removed with bounded
 lockfile updates (`crossbeam-epoch`, `lz4_flex`, `memmap2`, `quinn-proto`,
 `rand`, and `rustls-webpki`). The server now uses the existing ring-backed
@@ -128,8 +133,8 @@ and root-certificate data packages that did not satisfy the license policy.
 ## cargo-deny Configuration
 
 The existing `cargo-deny.toml` general allowlist covers OpenMLS itself (MIT).
-Three exact-version exceptions allow MPL-2.0 only for `hpke-rs 0.7.0`,
-`hpke-rs-crypto 0.7.0`, and `hpke-rs-rust-crypto 0.7.0`. Version changes fail
+Three exact-version exceptions allow MPL-2.0 only for `hpke-rs 0.8.3`,
+`hpke-rs-crypto 0.8.1`, and `hpke-rs-rust-crypto 0.8.1`. Version changes fail
 closed until the exception and distribution notice are reviewed together.
 
 The only OpenMLS-chain advisory exception is `RUSTSEC-2026-0173`, scoped to an
@@ -138,9 +143,9 @@ available replacement. No vulnerability advisory is ignored. The obsolete
 `RUSTSEC-2024-0384` exception was removed because no current package
 matches it.
 
-The source policy permits only the canonical OpenMLS Git repository. Every
-OpenMLS patch entry includes the same full commit revision, and `Cargo.lock`
-records its resolved commit. Unknown Git sources remain denied.
+OpenMLS uses the registry and locked checksums. Unknown Git sources remain
+denied. The optional `hpke-rs-libcrux` adapter appears in the lockfile but
+is absent from the selected provider. Enabling it requires license review.
 
 ## cargo-vet Status
 
@@ -190,7 +195,7 @@ license location, and immutable crates.io source-archive URLs.
 
 ```bash
 # License, ban, and source gate
-cargo deny --config cargo-deny.toml check
+cargo deny check --config cargo-deny.toml
 
 # Advisory gate
 cargo audit

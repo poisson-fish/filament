@@ -155,10 +155,21 @@ These checks cover the local signer while the platform binding survives.
 A server can still omit a same-root roster change. The client needs
 independent release and revocation evidence before protected admission.
 
+### Native verification progress · 2026-12-17
+
+The [gated native APIs](../docs/SECURITY.md#gated-native-verification)
+verify a two-of-three release policy, exact manifests, signed roster
+successors and surviving platform checkpoints. The Mac ran a read-only
+DMG launch, ad hoc seal tamper probe, ephemeral signature checks against
+the measured manifest, and disposable Keychain tests for session deletion,
+release withdrawal and SQLCipher rollback. An arm64 Android emulator
+ran an offline debug APK through launch, restart and reinstall. These are
+development checks. No authenticated five-platform user run has been recorded.
+
 ### Remaining implementation and qualification
 
-1. Extend [package verification](../apps/filament-client-desktop/tools/verify-package.mjs)
-   and the native [runtime](../apps/filament-client-desktop/src-tauri/src/runtime.rs).
+1. Connect [package verification](../apps/filament-client-desktop/tools/verify-package.mjs)
+   to the native [runtime](../apps/filament-client-desktop/src-tauri/src/runtime.rs).
    Verify release metadata against keys distributed independently of the
    Filament operator. Cover target, artifact digest, bundled assets, security
    version floor, expiry, key rotation and revocation. Enforce rollback
@@ -168,10 +179,9 @@ independent release and revocation evidence before protected admission.
    and user testing. Keep the installed endpoint in the trusted boundary.
    Evaluate peer attestation separately on each platform. For any adopted
    policy verify freshness and device-key binding and reject downgrades.
-3. Extend the existing root rotation and pairing flows with authenticated,
-   monotonic device roster revisions. Bind identity, device key, status and
-   predecessor. Reject stale certificates on Add, Welcome, history transfer,
-   backup restore and external recovery. A device that held a copy of the
+3. Integrate the signed roster with the production enrollment, rotation
+   and pairing lifecycle. Supply independently current heads to the guarded
+   Add, Welcome, history, backup and recovery operations. A device that held a copy of the
    identity root may be able to certify more devices. Require a reviewed root
    replacement and peer re-verification path for suspected root compromise.
 4. Separate verified contacts and trust pins from server friendship rows.

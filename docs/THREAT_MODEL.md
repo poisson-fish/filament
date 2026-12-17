@@ -43,6 +43,13 @@ bindings lack an earlier fingerprint. Loss or coordinated replacement of both
 records, rollback of group state under the same credential, and hidden roster
 changes still need independent evidence. An unsigned directory omission can
 interrupt service. It cannot establish a permanent authenticated revocation.
+[Signed release and roster checks](SECURITY.md#gated-native-verification)
+reject a stale prefix against a surviving checkpoint. A server can withhold
+the newest valid prefix. A formerly authorized signer holding the root can
+sign a fork from its past view. Independent comparison or witnesses are
+still required. Credential deletion blocks verification and requires an
+independent current anchor. Reinstalling from an old backup cannot provide
+that anchor. No shared test machine provides independent signer custody.
 Protected guild admission remains off.
 
 ## Trust Boundaries
