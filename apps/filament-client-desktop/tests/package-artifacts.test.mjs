@@ -6,6 +6,8 @@ import test from "node:test";
 
 import { verifyPackage } from "../tools/verify-package.mjs";
 
+// iOS bundles require POSIX executable bits. Windows cannot create those fixtures.
+const iosFixture = { skip: process.platform === "win32" && "requires POSIX file modes" };
 const temporaryRoots = [];
 
 test.afterEach(async () => {
@@ -51,6 +53,7 @@ test("accepts exact Linux formats and emits deterministic evidence", async () =>
   });
 
   assert.equal(manifest.schema_version, 2);
+  assert.equal(manifest.qualification_policy, "ci_and_user_testing");
   assert.equal(manifest.local_execution, "unqualified");
   assert.equal(manifest.peer_attestation, "unreviewed");
   assert.deepEqual(
@@ -128,7 +131,20 @@ test("accepts exact Android APK and AAB formats for the reviewed arm64 target", 
   assert.match(checksums, /^[a-f0-9]{64}  bundle\/.+\.aab$/mu);
 });
 
-test("accepts an unsigned iOS simulator app without requiring a device IPA", async () => {
+test("rejects an iOS bundle without an executable mode", async () => {
+  const options = await fixture();
+  const app = path.join(options.bundleRoot, "aarch64-sim", "Filament.app");
+  await mkdir(app, { recursive: true });
+  await writeFile(path.join(app, "Filament"), "non-executable", { mode: 0o600 });
+  await writeFile(path.join(app, "THIRD_PARTY_NOTICES.txt"), "notices");
+  await assert.rejects(
+    verifyPackage({ ...options, platform: "ios", architecture: "aarch64_simulator" }),
+    /missing its native executable/u,
+  );
+  await assert.rejects(readFile(options.manifestPath), { code: "ENOENT" });
+});
+
+test("accepts an unsigned iOS simulator app without requiring a device IPA", iosFixture, async () => {
   const options = await fixture();
   const app = path.join(options.bundleRoot, "aarch64-sim", "Filament.app");
   await mkdir(app, { recursive: true });
@@ -151,7 +167,7 @@ test("accepts an unsigned iOS simulator app without requiring a device IPA", asy
   assert.match(checksums, /^[a-f0-9]{64}  aarch64-sim\/Filament\.app\/$/mu);
 });
 
-test("requires both an iOS device app and IPA for signed release evidence", async () => {
+test("requires both an iOS device app and IPA for signed release evidence", iosFixture, async () => {
   const options = await fixture();
   const app = path.join(options.bundleRoot, "arm64", "Filament.app");
   await mkdir(app, { recursive: true });

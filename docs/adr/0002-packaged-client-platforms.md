@@ -7,12 +7,11 @@
 - **Binding for:** E2EE Phase 5.5 packaged clients
 - **Machine-readable contract:** [`platform-support.json`](../../apps/filament-client-desktop/platform-support.json)
 
-> **Target amendment, 2026-12-16.** The maintainer made iOS a required
-> target alongside macOS, Windows, Linux and Android. This replaces the
-> original conditional iOS requirement below. Signed arm64 device packages
-> and physical device tests remain required. The simulator is a separate
-> development check. All security controls and exception deadlines remain
-> unchanged. See the [five-platform assessment](0003-e2ee-roots-of-trust.md#platform-feasibility).
+> **Target amendments, 2026-12-16 and 2026-12-17.** The maintainer made iOS
+> required alongside macOS, Windows, Linux and Android. All five clients
+> qualify through CI and user testing. Mobile simulators and emulators are
+> accepted. Signed arm64 packages remain required for distribution.
+> See the [five-platform decision](0003-e2ee-roots-of-trust.md#client-qualification).
 
 ## Context
 
@@ -175,9 +174,8 @@ evidence satisfy that requirement. The development host has only
 an SDK, so local generation is toolchain-blocked rather than evidence that iOS
 is infeasible. Signed device packaging remains gated on externally supplied
 Apple Developer credentials and owner review. The next privileged command
-expansion must be reviewed before implementation. Android and iOS simulator
-launch suites remain deferred until mobile runtime testing is needed; their
-existing build and artifact-integrity gates remain active.
+expansion must be reviewed before implementation. The Android emulator and iOS simulator
+launch suites run alongside the build and artifact-integrity gates.
 
 ## Authoritative baseline references
 

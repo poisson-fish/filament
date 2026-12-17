@@ -57,7 +57,8 @@ struct PlatformSupportPolicy {
     minimum_os_change_notice_days: u16,
     vendor_security_support_required: bool,
     remote_application_code_allowed: bool,
-    local_verification: String,
+    client_qualification: String,
+    mobile_testing: String,
     automatic_updates_enabled: bool,
     media_default: String,
 }
@@ -80,7 +81,6 @@ struct PackagedRuntime {
 struct PackagedTarget {
     target: String,
     requirement: String,
-    local_execution: String,
     peer_attestation: String,
     minimum_os: String,
     architectures: Vec<String>,
@@ -248,14 +248,21 @@ fn packaged_platform_contract_is_explicit_and_fail_closed() {
     let contract: PlatformSupportContract =
         serde_json::from_str(&raw).expect("platform support contract should be strict JSON");
 
-    assert_eq!(contract.schema_version, 3);
+    assert_eq!(contract.schema_version, 4);
     assert_eq!(contract.reviewed_at, "2026-07-28");
     assert!(contract.review_interval_days <= 180);
     assert_eq!(contract.support_policy.client_release_support_months, 12);
     assert!(contract.support_policy.minimum_os_change_notice_days >= 180);
     assert!(contract.support_policy.vendor_security_support_required);
     assert!(!contract.support_policy.remote_application_code_allowed);
-    assert_eq!(contract.support_policy.local_verification, "required");
+    assert_eq!(
+        contract.support_policy.client_qualification,
+        "ci_and_user_testing"
+    );
+    assert_eq!(
+        contract.support_policy.mobile_testing,
+        "simulator_or_emulator_accepted"
+    );
     assert!(!contract.support_policy.automatic_updates_enabled);
     assert_eq!(
         contract.support_policy.media_default,
@@ -326,7 +333,6 @@ fn packaged_platform_contract_is_explicit_and_fail_closed() {
 
     for target in targets.values() {
         assert_eq!(target.requirement, "required", "{}", target.target);
-        assert_eq!(target.local_execution, "unqualified");
         assert_eq!(target.peer_attestation, "unreviewed");
         assert_eq!(target.media, "disabled_until_packaged_probe_passes");
         assert!(!target.webview.is_empty());
@@ -584,17 +590,18 @@ fn packaged_artifact_gates_cover_the_reviewed_initial_matrix() {
 
     let workflow = fs::read_to_string(root.join(".github/workflows/ci.yml"))
         .expect("CI workflow should exist");
-    for required_job in [
-        "packaged-client-linux:",
-        "packaged-client-macos:",
-        "packaged-client-windows:",
-        "packaged-client-android:",
-        "packaged-client-ios:",
-    ] {
-        assert!(
-            workflow.contains(required_job),
-            "CI should retain {required_job}"
-        );
+    let (platform_jobs, gate) = workflow
+        .split_once("\n  packaged-clients:\n")
+        .expect("CI must aggregate packaged client results");
+    assert!(platform_jobs.contains("workflow_dispatch:"));
+    assert!(platform_jobs.contains("pull-requests: read"));
+    assert!(platform_jobs.contains("fail-fast: false"));
+    assert!(gate.contains("toJSON(needs.*.result)"));
+    assert!(gate.contains("length == 6 and all(.[]; . == \"success\")"));
+    assert!(gate.contains("      - changes\n"));
+    for platform in ["linux", "macos", "windows", "android", "ios"] {
+        assert!(platform_jobs.contains(&format!("\n  packaged-client-{platform}:\n")));
+        assert!(gate.contains(&format!("      - packaged-client-{platform}\n")));
     }
     for required_runner in ["ubuntu-24.04", "macos-15", "macos-15-intel", "windows-2025"] {
         assert!(
@@ -670,6 +677,9 @@ fn mobile_package_offline_launch_gate_is_bounded_and_redacted() {
     for required_mobile_smoke in [
         "system-images;android-$ANDROID_API_LEVEL;google_apis;x86_64",
         "x86_64-linux-android",
+        r#"mkdir -p "$STAGE_ROOT/apk" "$STAGE_ROOT/bundle""#,
+        r#"--package "$GITHUB_WORKSPACE/${APK_FILES[0]}""#,
+        r#"--package "$GITHUB_WORKSPACE/$APP_PATH""#,
         "Start pinned Android API 36 simulator",
         "Install and launch Android package offline",
         "Install and launch iOS package offline",

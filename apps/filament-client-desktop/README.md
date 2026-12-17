@@ -14,8 +14,8 @@ no filesystem, shell, updater, opener, clipboard, or general network plugin.
 - Runtime navigation permits only Tauri's exact local-bundle origins. The
   HTTPS development origin is compiled in only for development builds.
 - All five packaged targets are required. The [Phase 6B assessment](../../docs/adr/0003-e2ee-roots-of-trust.md#platform-feasibility)
-  separates local verification from remote attestation. No target has
-  qualified for protected guilds yet.
+  requires package CI and user testing on every target. Peer attestation
+  remains a separate assessment. Protected guilds stay disabled.
 - CI builds the exact Ubuntu 24.04 x86-64, macOS 15 Apple-silicon and Intel,
   Windows x86-64, Android API 36 arm64, and iOS 17 Apple-silicon simulator
   paths declared in `platform-support.json`.
@@ -151,8 +151,8 @@ no filesystem, shell, updater, opener, clipboard, or general network plugin.
   acceptance.
 - Conversation provisioning, encrypted conversation send/presentation UI,
   encrypted attachment composition/presentation UI, pairing UI, packaged
-  end-to-end smoke coverage, authenticated mobile custody lifecycle evidence,
-  and physical-device evidence remain fail closed.
+  end-to-end smoke coverage and authenticated mobile custody lifecycle
+  testing remain open.
 - The PostgreSQL-backed server integration suite now exercises a real
   loopback gateway with bearer-header authentication, an immediate
   established-DM wake and OpenMLS mailbox decryption, then disconnect/offline
@@ -249,11 +249,33 @@ The resulting signed `.app` and `.ipa` must pass `verify:package` with
 credentials and provisioning profiles must never be copied into the source
 tree or local web bundle.
 
-Android and iOS both require signed arm64 device packages and physical
-device evidence for release. Simulator CI compares the installed iOS app
-tree or Android base APK at launch, restart and reinstall. Split APKs
-are outside this direct-install probe. Signing credentials stay in the protected release environment.
-Missing device evidence leaves the corresponding release gate open.
+Android and iOS distribution requires signed arm64 packages. Keep signing
+credentials in the protected release environment. Mobile CI compares the
+installed iOS app tree or Android base APK at launch, restart and reinstall.
+Split APKs are outside the direct-install probe.
+
+## User testing
+
+For each release candidate, pair the **All five packaged clients** CI result
+with a user test record for macOS, Windows, Linux, iOS and Android. Use the
+same source revision. The Windows CI job uses Windows Server, so exercise
+Windows 11 during user testing. The iOS simulator and Android emulator are
+accepted for user testing. No separate hardware evidence is required.
+
+1. Install the candidate and launch offline. Check that the bundled UI opens
+   and no remote application content is required.
+2. With a test account and an isolated server, sign in and check encryption
+   settings. Restart and confirm device continuity. Sign out and restart to
+   check that the session stays closed.
+3. Exercise the features being released. Record any crash, unexpected reset,
+   security warning or unsupported feature. Mark blocked tests as pending and
+   repeat affected checks after fixes.
+
+Record the commit, CI link, OS and architecture, package or simulator,
+date, result per step and issue references in the release notes. Omit
+secrets, account data, device identifiers and raw logs. Offline-only CI
+artifacts deliberately cannot reach the test server. Use a build of the
+same revision configured for the isolated server for authenticated tests.
 
 ## Verified evidence
 
@@ -269,7 +291,7 @@ The same probe is now required for Debian, AppImage, macOS disk-image, and MSI
 CI artifacts. The real-server/native-core messaging regression is not
 packaged-artifact evidence until the installed application drives that same
 flow through its production host boundary. Production E2EE messaging, upgrade
-semantics, authenticated mobile credential persistence/logout, and
-physical-device custody evidence remain fail-closed work. Android and iOS
+semantics and authenticated mobile credential persistence/logout remain
+open. Android and iOS
 simulator install/restart/reinstall launch paths are now CI gates, but they are
 not the packaged E2EE messaging exit suite.

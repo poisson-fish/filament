@@ -4,6 +4,7 @@ on:
   push:
     branches: ["main"]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,6 +15,9 @@ concurrency:
 
 jobs:
   changes:
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
@@ -24,6 +28,7 @@ jobs:
 
       - name: Detect changed paths
         id: filter
+        if: github.event_name == 'pull_request'
         uses: dorny/paths-filter@v3
         with:
           filters: |
@@ -37,6 +42,8 @@ jobs:
               - '.github/workflows/ci.yml'
               - '.github/workflows/security.yml'
               - '.github/workflows/codeql.yml'
+              - 'docs/adr/0003-e2ee-roots-of-trust.md'
+              - 'THIRD_PARTY_NOTICES.txt'
             web:
               - 'apps/filament-client-web/**'
               - '.github/workflows/ci.yml'
@@ -44,7 +51,7 @@ jobs:
 
   rust:
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true'
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -94,7 +101,7 @@ jobs:
 
   web-tests:
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.web == 'true'
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -140,7 +147,7 @@ jobs:
 
   web-build:
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.web == 'true'
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -164,7 +171,7 @@ jobs:
 
   packaged-client-linux:
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true'
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -191,7 +198,7 @@ jobs:
       - name: Install Tauri Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev lsof xvfb
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev lsof xvfb dbus-daemon
 
       - name: Install locked application dependencies
         run: |
@@ -206,6 +213,9 @@ jobs:
 
       - name: Build unsigned local Linux packages
         working-directory: apps/filament-client-desktop
+        env:
+          # linuxdeploy must preserve the exact host compared after installation.
+          NO_STRIP: "true"
         run: npm run build -- --debug --bundles deb,appimage --ci --no-sign
 
       - name: Verify package contents and checksums
@@ -226,7 +236,7 @@ jobs:
           sudo apt-get install -y "${DEB_FILES[0]}"
           INSTALLED_EXECUTABLE="$(command -v filament)"
           test -x "$INSTALLED_EXECUTABLE"
-          xvfb-run -a npm --prefix apps/filament-client-desktop run smoke:desktop -- \
+          dbus-run-session -- xvfb-run -a npm --prefix apps/filament-client-desktop run smoke:desktop -- \
             --platform linux \
             --executable "$INSTALLED_EXECUTABLE" \
             --reference "$GITHUB_WORKSPACE/target/debug/filament" \
@@ -241,7 +251,7 @@ jobs:
           test "${#APPIMAGE_FILES[@]}" -eq 1
           cp "${APPIMAGE_FILES[0]}" "$RUNNER_TEMP/Filament.AppImage"
           chmod u+x "$RUNNER_TEMP/Filament.AppImage"
-          xvfb-run -a npm --prefix apps/filament-client-desktop run smoke:desktop -- \
+          dbus-run-session -- xvfb-run -a npm --prefix apps/filament-client-desktop run smoke:desktop -- \
             --platform linux \
             --executable "$RUNNER_TEMP/Filament.AppImage" \
             --reference "${APPIMAGE_FILES[0]}" \
@@ -263,7 +273,7 @@ jobs:
 
   packaged-client-macos:
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true'
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true'
     timeout-minutes: 75
     strategy:
       fail-fast: false
@@ -381,7 +391,7 @@ jobs:
 
   packaged-client-windows:
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true'
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true'
     runs-on: windows-2025
     timeout-minutes: 75
     steps:
@@ -511,7 +521,7 @@ jobs:
 
   packaged-client-android:
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true'
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -578,10 +588,10 @@ jobs:
         working-directory: apps/filament-client-desktop
         run: |
           GRADLE_FILE="src-tauri/gen/android/app/build.gradle.kts"
-          rg --fixed-strings 'compileSdk = 36' "$GRADLE_FILE"
-          rg --fixed-strings 'minSdk = 33' "$GRADLE_FILE"
-          rg --fixed-strings 'targetSdk = 36' "$GRADLE_FILE"
-          rg --fixed-strings 'manifestPlaceholders["usesCleartextTraffic"] = "false"' "$GRADLE_FILE"
+          grep -F 'compileSdk = 36' "$GRADLE_FILE"
+          grep -F 'minSdk = 33' "$GRADLE_FILE"
+          grep -F 'targetSdk = 36' "$GRADLE_FILE"
+          grep -F 'manifestPlaceholders["usesCleartextTraffic"] = "false"' "$GRADLE_FILE"
 
       - name: Build local Android arm64 packages
         working-directory: apps/filament-client-desktop
@@ -599,20 +609,20 @@ jobs:
           test "${#AAB_FILES[@]}" -eq 1
           APK_ENTRIES="$(unzip -Z1 "${APK_FILES[0]}")"
           AAB_ENTRIES="$(unzip -Z1 "${AAB_FILES[0]}")"
-          printf '%s\n' "$APK_ENTRIES" | rg '^lib/arm64-v8a/[^/]+\.so$'
-          printf '%s\n' "$AAB_ENTRIES" | rg '^base/lib/arm64-v8a/[^/]+\.so$'
-          if printf '%s\n' "$APK_ENTRIES" | rg '^lib/' | rg -v '^lib/arm64-v8a/' >/dev/null; then
+          printf '%s\n' "$APK_ENTRIES" | grep -E '^lib/arm64-v8a/[^/]+\.so$'
+          printf '%s\n' "$AAB_ENTRIES" | grep -E '^base/lib/arm64-v8a/[^/]+\.so$'
+          if printf '%s\n' "$APK_ENTRIES" | grep -E '^lib/' | grep -Ev '^lib/arm64-v8a/' >/dev/null; then
             echo "APK contains a non-arm64 native library" >&2
             exit 1
           fi
-          if printf '%s\n' "$AAB_ENTRIES" | rg '^base/lib/' | rg -v '^base/lib/arm64-v8a/' >/dev/null; then
+          if printf '%s\n' "$AAB_ENTRIES" | grep -E '^base/lib/' | grep -Ev '^base/lib/arm64-v8a/' >/dev/null; then
             echo "AAB contains a non-arm64 native library" >&2
             exit 1
           fi
           STAGE_ROOT="target/package-artifacts/android-aarch64"
-          mkdir -p "$STAGE_ROOT/apk" "$STAGE_ROOT/aab"
+          mkdir -p "$STAGE_ROOT/apk" "$STAGE_ROOT/bundle"
           cp "${APK_FILES[0]}" "$STAGE_ROOT/apk/$(basename "${APK_FILES[0]}")"
-          cp "${AAB_FILES[0]}" "$STAGE_ROOT/aab/$(basename "${AAB_FILES[0]}")"
+          cp "${AAB_FILES[0]}" "$STAGE_ROOT/bundle/$(basename "${AAB_FILES[0]}")"
 
       - name: Verify Android package contents and checksums
         run: >-
@@ -644,9 +654,12 @@ jobs:
             -wipe-data \
             -gpu swiftshader_indirect \
             >"$RUNNER_TEMP/filament-android-emulator.log" 2>&1 &
-          adb -s emulator-5554 wait-for-device
-          timeout 300 bash -c \
-            'until test "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r")" = "1"; do sleep 2; done'
+          timeout 120 adb -s emulator-5554 wait-for-device
+          timeout 300 bash -eu -o pipefail <<'WAIT_FOR_BOOT'
+          until test "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = "1"; do
+            sleep 2
+          done
+          WAIT_FOR_BOOT
 
       - name: Build Android simulator smoke package
         working-directory: apps/filament-client-desktop
@@ -662,7 +675,7 @@ jobs:
           test "${#APK_FILES[@]}" -eq 1
           npm --prefix apps/filament-client-desktop run smoke:mobile -- \
             --platform android \
-            --package "${APK_FILES[0]}" \
+            --package "$GITHUB_WORKSPACE/${APK_FILES[0]}" \
             --device emulator-5554 \
             --evidence "$GITHUB_WORKSPACE/target/package-evidence/android-aarch64/simulator-launch.json"
           adb -s emulator-5554 emu kill
@@ -682,7 +695,7 @@ jobs:
 
   packaged-client-ios:
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true'
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true'
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -733,8 +746,8 @@ jobs:
           PROJECT_FILE="$(find src-tauri/gen/apple -path '*.xcodeproj/project.pbxproj' -type f -print)"
           test -n "$PROJECT_FILE"
           test "$(printf '%s\n' "$PROJECT_FILE" | wc -l | tr -d ' ')" = "1"
-          rg --fixed-strings 'IPHONEOS_DEPLOYMENT_TARGET = 17.0' "$PROJECT_FILE"
-          rg --fixed-strings 'PRODUCT_BUNDLE_IDENTIFIER = com.filament.desktop' "$PROJECT_FILE"
+          grep -F 'IPHONEOS_DEPLOYMENT_TARGET = 17.0' "$PROJECT_FILE"
+          grep -F 'PRODUCT_BUNDLE_IDENTIFIER = com.filament.desktop' "$PROJECT_FILE"
 
       - name: Build unsigned local iOS simulator app
         working-directory: apps/filament-client-desktop
@@ -776,13 +789,13 @@ jobs:
           test "$(printf '%s\n' "$APP_PATH" | wc -l | tr -d ' ')" = "1"
           IOS_SMOKE_DEVICE="$(
             xcrun simctl list devices available --json |
-              jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.isAvailable)][0].udid'
+              jq -er '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.isAvailable and (.name | startswith("iPhone")))][0].udid'
           )"
-          test -n "$IOS_SMOKE_DEVICE"
-          xcrun simctl boot "$IOS_SMOKE_DEVICE" || true
+          test -n "$IOS_SMOKE_DEVICE" && test "$IOS_SMOKE_DEVICE" != null
+          xcrun simctl bootstatus "$IOS_SMOKE_DEVICE" -b
           npm --prefix apps/filament-client-desktop run smoke:mobile -- \
             --platform ios \
-            --package "$APP_PATH" \
+            --package "$GITHUB_WORKSPACE/$APP_PATH" \
             --device "$IOS_SMOKE_DEVICE" \
             --evidence "$GITHUB_WORKSPACE/target/package-evidence/ios-aarch64-simulator/simulator-launch.json"
           xcrun simctl shutdown "$IOS_SMOKE_DEVICE"
@@ -798,3 +811,26 @@ jobs:
             target/package-evidence/ios-aarch64-simulator/simulator-launch.json
           if-no-files-found: error
           retention-days: 7
+
+  packaged-clients:
+    name: All five packaged clients
+    needs:
+      - changes
+      - packaged-client-linux
+      - packaged-client-macos
+      - packaged-client-windows
+      - packaged-client-android
+      - packaged-client-ios
+    if: >-
+      !cancelled() && (needs.changes.result != 'success' || github.event_name != 'pull_request' ||
+      needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true')
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: Require every platform and both macOS architectures
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          jq -e 'length == 6 and all(.[]; . == "success")' <<<"$RESULTS"
+          echo "Package checks passed for Linux, macOS (arm64 and Intel), Windows, Android and iOS. User testing is tracked separately." >> "$GITHUB_STEP_SUMMARY"

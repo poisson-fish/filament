@@ -383,12 +383,13 @@ async function verifyPackagingContracts(platform, architecture) {
     await readFile(path.join(PACKAGE_ROOT, "platform-support.json"), "utf8"),
   );
   if (
-    support?.schema_version !== 3 ||
-    support?.support_policy?.local_verification !== "required" ||
+    support?.schema_version !== 4 ||
+    support?.support_policy?.client_qualification !== "ci_and_user_testing" ||
+    support?.support_policy?.mobile_testing !== "simulator_or_emulator_accepted" ||
     support?.support_policy?.remote_application_code_allowed !== false ||
     support?.support_policy?.automatic_updates_enabled !== false
   ) {
-    fail("platform support contract must require local verification and forbid remote code and automatic updates");
+    fail("platform support contract must require CI and user testing and forbid remote code and automatic updates");
   }
   const target = support.targets?.find((candidate) => candidate.target === platform);
   if (!target || !target.architectures?.includes(architecture)) {
@@ -396,7 +397,6 @@ async function verifyPackagingContracts(platform, architecture) {
   }
   if (
     target.requirement !== "required" ||
-    target.local_execution !== "unqualified" ||
     target.peer_attestation !== "unreviewed"
   ) {
     fail("unexpected installed-client qualification policy");
@@ -419,7 +419,7 @@ async function verifyPackagingContracts(platform, architecture) {
     fail("iOS minimum system version must remain 17.0");
   }
   return {
-    localExecution: target.local_execution,
+    qualification: support.support_policy.client_qualification,
     peerAttestation: target.peer_attestation,
     remoteApplicationCodeAllowed: support.support_policy.remote_application_code_allowed,
     updateArtifactsEnabled: tauriConfig.bundle.createUpdaterArtifacts,
@@ -442,7 +442,9 @@ export async function verifyPackage(options) {
     schema_version: 2,
     platform: options.platform,
     architecture: options.architecture,
-    local_execution: contracts.localExecution,
+    qualification_policy: contracts.qualification,
+    // Package measurements make no claim about the running process.
+    local_execution: "unqualified",
     peer_attestation: contracts.peerAttestation,
     update_artifacts_enabled: contracts.updateArtifactsEnabled,
     remote_application_code_allowed: contracts.remoteApplicationCodeAllowed,

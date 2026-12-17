@@ -1,30 +1,31 @@
 # ADR 0003 — Trust decisions for encrypted guild channels
 
-**Phase 6B · Direction approved on 2026-12-16 · Implementation review open**
+**Phase 6B · Direction approved on 2026-12-16 · Client qualification amended on 2026-12-17**
 
-A device must verify its running software, its own identity, the authority
-for the channel and the actual MLS audience before sending. A known
+Qualify packaged clients through CI and user testing. Before sending,
+each client must verify its own identity, the authority for the channel
+and the actual MLS audience. A known
 revocation stops affected use immediately. If the operator hides a committed
 revocation, the proposed maximum ages for independent evidence are **30
 seconds for messages** and **5 seconds for admissions and media**.
 
 | Maintainer decision | Next evidence needed |
 | --- | --- |
-| Require macOS, Windows, Linux, iOS and Android | Verify installed builds on all five. Evaluate peer attestation separately on each platform |
+| Require macOS, Windows, Linux, iOS and Android | Pass package CI and record user testing on all five. Assess peer attestation separately |
 | Remove reliance on a single witness | Test a three-of-four quorum under delay, partitions, conflicting responses and key changes |
 | Allow owners to preauthorize administrator recovery | Review a two-of-three approval policy with separate acceptance by the successor |
 | Retain the proposed time limits for testing | Measure load, latency and outages on installed clients before release |
 
 The quorum sizes are design candidates. The [local fixtures](../../crates/filament-core/src/encrypted_channel/tests/trust.rs)
-use assumed authenticated inputs. No target qualifies for protected guilds
-yet. [6C–6G](../../plans/PLAN_E2EE_HOSTILE_SERVER.md) cover implementation,
+use assumed authenticated inputs. Protected guilds remain disabled pending
+separate authorization and freshness work. [6C–6G](../../plans/PLAN_E2EE_HOSTILE_SERVER.md) cover implementation,
 review and release evidence.
 
 ## Scope and existing decisions
 
 Assume the operator controls accounts, TLS termination for Filament, storage,
 delivery, mirrors and signaling. Members can act maliciously with genuine
-credentials. We trust independently provisioned platform and release roots,
+credentials. We trust the installed client, its OS, release signing roots,
 the identities verified by users and a quorum of independently operated
 witnesses for current ordering. A compromised recipient can retain plaintext.
 A hostile operator can always interrupt service.
@@ -49,94 +50,71 @@ stays unchanged.
 
 ## Which code may handle keys?
 
-### Local execution
+### Client qualification
 
-Provision a trusted installer or OS verifier independently of Filament. Pin
-an offline release root with a two-of-three threshold held by separate
-custodians. Follow [The Update Framework client workflow](https://theupdateframework.github.io/specification/latest/)
-for root, timestamp, snapshot and targets metadata. Require each successive
-root version to satisfy both old and new thresholds. Check expiry with
-trusted time, platform, architecture, package digest, bundled UI, approved
-native dependencies, verifier policy and a monotonic security version floor.
-Check the release and revocation policy at launch. Require signed freshness
-metadata with a lifetime of at most 24 hours and refresh before expiry.
-Replaying the same metadata cannot extend that deadline. This separate
-window bounds exposure to a withdrawn build. A local hash or package
-signature alone cannot establish which code runs.
+**Decision of 2026-12-17.** CI and user testing are sufficient to qualify
+each packaged client. This replaces the earlier execution and mobile
+hardware requirements. A simulator or emulator is acceptable for both
+automated and user testing. No separate hardware report is required.
 
-The OS or an independent verifier must enforce code integrity from launch
-through key use. Cover the Rust host, loaded libraries, webview runtime,
-bundled assets, debug/injection policy and update path. Recheck before
-unlock, on resume, on code or policy change and before protected use.
-Invalidate handles, stop media and pending releases, clear transient secrets
-and close the store on failure. A renderer may request a typed operation.
-It cannot select a verifier, supply a verdict, access evidence or sign bytes.
+Use the [five-platform CI check](../../.github/workflows/ci.yml) and the
+[user test checklist](../../apps/filament-client-desktop/README.md#user-testing)
+for the same candidate revision. Record the build, environment, checks
+performed, outcome and unresolved defects. Rerun affected checks after a
+fix. A missing run or untested platform leaves qualification pending.
 
-Keep the highest verified versions outside restorable application data.
-After reinstall or loss of the protected record, require independent current
-floors and fresh enrollment before reopening protected state. Revoke a
-compromised delegate through its parent, raise the floor and requalify
-affected installations. Loss of the root threshold or platform trust requires
-an independent clean install with replacement anchors and credential recovery.
-Do not accept an in-band reset signed only by a suspect root.
+The installed OS, native host, libraries and webview are part of the trusted
+endpoint. Test results cover the builds and environments exercised. They
+cannot detect a process modified after testing or establish what a remote
+peer runs. Compromised endpoints can expose plaintext and keys. Keep this
+limitation explicit when describing protection against a hostile server.
 
 ### Platform feasibility
 
 All five [packaged targets](../../apps/filament-client-desktop/platform-support.json)
-are required. The assessment below uses vendor documentation. The last
-column lists what Filament still needs to demonstrate on real installations.
-No individual signal establishes end-to-end control of the running client.
+are required. Record differences between CI and the supported environment.
 
-| Target | Evidence available to investigate | Required probe and gap |
+| Target | CI coverage | User testing |
 | --- | --- | --- |
-| macOS 15, Apple silicon and Intel | [Hardened Runtime and library validation](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation). [App Attest is unavailable on Mac](https://developer.apple.com/documentation/devicecheck/dcappattestservice/issupported). [Managed Device Attestation](https://support.apple.com/en-euro/guide/security/sec8a37b4cb2/web) covers Apple silicon Macs only | Verify host, loaded libraries, WKWebView, bundle and Keychain on both architectures. A managed device assertion cannot establish coverage for ordinary Macs or Intel |
-| Supported Windows 11 x86-64 | [Device Health Attestation](https://learn.microsoft.com/en-us/windows/security/operating-system-security/system-security/protect-high-value-assets-by-controlling-the-health-of-windows-10-based-devices) covers measured boot. [App Control](https://learn.microsoft.com/en-us/windows/security/threat-protection/windows-defender-application-control/select-types-of-rules-to-create) governs binary trust | Test enforced policy, MSI, WebView2 updates, assets and Credential Manager. Boot measurements alone cannot identify the active app or its MLS key |
-| Ubuntu 24.04 x86-64 | [Linux IMA and TPM quotes](https://keylime.readthedocs.io/en/latest/user_guide/runtime_ima.html) can support remote file measurements under an installed policy | Check loader, WebKitGTK, assets, Secret Service and both deb and AppImage paths. Establish which files are measured and which are enforced. Test missing TPM or policy |
-| iOS 17+ arm64 | [App Attest](https://developer.apple.com/documentation/devicecheck/validating-apps-that-connect-to-your-server) provides an app instance key and assertions over challenged requests on supported devices | Test signed device app and IPA, WKWebView, Keychain, replay and reinstall. Demonstrate how a separate App Attest key binds to the certified MLS key |
-| Android API 33+ arm64 | [Play Integrity verdicts](https://developer.android.com/google/play/integrity/verdicts) and [request binding](https://developer.android.com/google/play/integrity/standard) cover recognized builds. [Keystore attestation](https://developer.android.com/privacy-and-security/security-key-attestation) describes a particular key | Test Play and direct APK distribution separately, native libraries, WebView and key binding. Check chain, security level and revocation. Do not assume Play recognition for a self-hosted build |
+| macOS 15, Apple silicon and Intel | Build both architectures, launch from a mounted DMG and reject a changed sealed resource | Check installation, Keychain and WKWebView |
+| Supported Windows 11 x86-64 | Install and start the MSI on a Windows Server runner | Check Windows 11, WebView2 and Credential Manager |
+| Ubuntu 24.04 x86-64 | Install the Debian package and launch a separate AppImage copy | Check both formats, WebKitGTK and Secret Service |
+| iOS 17+ arm64 | Install, restart and reinstall the app in the arm64 simulator | Check WKWebView and Keychain in the simulator or on a device |
+| Android API 33+ arm64 | Inspect arm64 APK and AAB, then install, restart and reinstall an x86-64 emulator APK | Check WebView and Keystore in the emulator or on a device |
 
-Require tamper, rollback, key denial and installed upgrade tests. Browsers,
-debug builds and simulators cannot qualify. The iOS simulator remains useful
-for CI. Both mobile platforms require signed packages and physical devices.
-Keep automatic updates and calls subject to their own release gates.
+### Release and key safeguards
+
+Keep production packages signed and verify the artifact, target, bundled
+UI and update metadata. Retain rollback protection. Keep automatic updates
+disabled until the update path passes review. For updates, retain the
+proposed offline two-of-three release root and [TUF metadata workflow](https://theupdateframework.github.io/specification/latest/).
+Verify successive root versions under both thresholds, expiry using trusted
+time, revocation and the highest accepted security version. The proposed
+24-hour metadata lifetime cannot be extended by replay. Protect version
+floors across restore and require a trusted recovery path after their loss.
+Never accept an in-band reset signed only by a suspect key.
+
+Keep platform key custody, encrypted local storage, bounded native IPC,
+bundled assets and the prohibition on remote application code. A renderer
+cannot supply an eligibility verdict or arbitrary bytes to sign. CI and
+test reports grant no keys, admission, messaging or media privileges.
 
 ### Peer execution
 
-**Local verification is mandatory.** Peer attestation answers a separate
-question about another device. Defer a universal peer requirement until
-the five platform probes establish coverage, privacy costs, latency,
-provider availability and support for self-hosted distribution. No platform
-is approved to bypass an evidence requirement.
+Assess peer attestation separately for each platform. It is outside the
+baseline client qualification decision. Always check identity, possession
+of the certified device key, current eligibility and authorization for
+admission, recovery and key transfers. A passing build or a self-reported
+client version cannot establish these facts.
 
-The 6C investigation must record what each verifier can actually attest.
-Test enrollment, each admission including a sibling device, rejoin, recovery,
-direct key or history transfer and call entry. In all cases require independent
-identity verification, certified key possession, current device eligibility
-and explicit authorization. Pin the reviewed evidence policy in the release
-policy and guild genesis. Enforce the stricter applicable requirement.
-An unreviewed platform, unknown policy or missing required evidence keeps
-the operation unavailable. The operator and device cannot negotiate down.
-Any future profile without remote attestation needs explicit review and must
-disclose that peers cannot verify remote execution.
-
-For an attested admission, an independent verifier checks the platform
-chain, measurements and revocations against versioned endorsement roots
-from the release policy. Require a fresh result bound to the relying party,
-deployment, purpose, scope, user, device, certified MLS signing key, accepted
-release and policy versions and a single-use unpredictable challenge. Verify
-possession and platform binding of the key. Reject copied evidence, wrong
-audiences and stale measurements. Require age below 30 seconds from challenge
-issuance and a separate fresh authorization check at disclosure.
-[RFC 9334 §10](https://www.rfc-editor.org/rfc/rfc9334.html#section-10)
-describes the limitations of time-of-check evidence.
-
-Record the admission policy and version. Recheck continued eligibility and
-revocations for every live action. An offline member may retain admission
-while eligible. There is no continuous assurance of remote execution.
-Rotate verifier roots through the release policy. Withdrawal or compromise
-invalidates affected results and blocks use until reappraisal or verified
-eviction. Keep raw evidence and stable hardware identifiers out of the guild,
-witnesses, logs and UI. The verifier can correlate requests or go offline.
+If a future reviewed policy requires peer attestation, pin that requirement
+in the release policy and guild genesis. Reject missing, copied, stale or
+downgraded evidence. Verify the platform chain and revocations, and bind the
+result to a fresh single-use challenge, purpose, deployment, scope, user,
+device and certified MLS signing key. Retain the proposed challenge age
+below 30 seconds and the separate five-second admission check. Keep raw
+evidence and hardware identifiers out of the guild, witnesses, logs and UI.
+Review privacy, availability and self-hosted distribution before adoption.
 
 ## Who can authorize a change?
 
@@ -331,7 +309,7 @@ clock skew, retries or an outage grace period.
 | Post, edit, react, delete, pin, issue notifications, display or index new events, upload or download attachments, retry queued work | 30 s | Suspend live processing and recheck at each release or chunk |
 | Change authority, enroll, pair, admit, Add, release or accept a Welcome, commit, recover, restore, export or transfer history or keys | 5 s | Require a new operation-bound check for each attempt and before disclosure |
 | Join a call, derive or install media keys, publish, subscribe or continue rendering media | 5 s | Stop the media path at the deadline, discard queued frames and require fresh checks before resuming |
-| Read previously verified, retained local history | No witness check | Require trusted local execution, intact local pins and retention checks. Hide records with uncertain expiry |
+| Read previously verified, retained local history | No witness check | Require valid device credentials, intact local pins and retention checks. Hide records with uncertain expiry |
 | Fetch and validate repair material, apply a verified restriction, lock or erase local secrets | No witness check | Permit bounded repair without granting access, issuing new secrets or clearing a block |
 
 Refresh active messaging views after 15 seconds and active calls after
@@ -341,9 +319,9 @@ refresh never extends an earlier valid window. Consume each challenge once.
 Discard live evidence on restart, restore, reconnect, sleep, clock uncertainty
 or rollback. Verify the deadline again before
 irreversible work. A known denial, missing predecessor or pending eviction
-takes precedence immediately. Failed local execution or local revocation
-locks keys, including history. Missing required peer evidence denies
-admission. Unsupported or unknown operations stay disabled.
+takes precedence immediately. Invalid local credentials or local revocation
+lock keys, including history. An adopted peer policy must deny admission
+when its required evidence is missing. Unsupported or unknown operations stay disabled.
 
 For example, suppose a sender dispatches separate messaging and media checks
 at second 0 and receives both at second 1. A ban becomes effective just
@@ -379,7 +357,7 @@ round budget must fail closed. Tune load and scheduling within the limits.
 
 - [x] Record the five required targets and the decision to investigate peer
       evidence, independent witnesses and preauthorized recovery.
-- [ ] Review each platform's evidence policy, the release threshold, witness
+- [ ] Review any proposed peer policy, the release threshold, witness
       implementation and quorum assumptions, recovery authority and measured
       deadlines before enabling the corresponding capabilities.
 - [ ] Before any signed format, review canonical bytes, domain separation by
@@ -391,7 +369,7 @@ round budget must fail closed. Tune load and scheduling within the limits.
       work, concurrent scopes, fanout, retries and rates per IP, identity and
       device. Keep the [existing transport limits](../../plans/PLAN_E2EE_HOSTILE_SERVER.md#regression-suite-and-release-evidence).
       Reject incomplete or over-budget evidence before granting any capability.
-- [ ] Qualify installed targets in 6C. Test authenticated replay in 6D,
+- [ ] Pass CI and user testing on all five targets in 6C. Test replay in 6D,
       all MLS transitions in 6E, and actual partitions, witness faults,
       restore, crashes and clock failures in 6F. Require independent review,
       migration rehearsals and separate call qualification in 6G.

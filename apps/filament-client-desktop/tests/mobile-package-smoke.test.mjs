@@ -7,6 +7,8 @@ import test from "node:test";
 
 import { runMobilePackageSmoke } from "../tools/smoke-mobile-package.mjs";
 
+// iOS bundles require POSIX executable bits. Windows cannot create those fixtures.
+const iosFixture = { skip: process.platform === "win32" && "requires POSIX file modes" };
 const temporaryRoots = [];
 const APK_PATH = "/data/app/~~abc==/com.filament.desktop-def==/base.apk";
 const APK_DIGEST = createHash("sha256").update("bounded APK fixture").digest("hex");
@@ -155,7 +157,7 @@ test("rejects Android process replacement and crash output without echoing logs"
   );
 });
 
-test("records redacted iOS install restart and reinstall evidence", async () => {
+test("records redacted iOS install restart and reinstall evidence", iosFixture, async () => {
   const options = await fixture("ios");
   const alive = new Set([101, 102, 103]);
   let finalPidChecks = 0;
@@ -183,7 +185,7 @@ test("records redacted iOS install restart and reinstall evidence", async () => 
   assert.doesNotMatch(JSON.stringify(evidence), /11111111/u);
 });
 
-test("rejects an iOS package that exits during observation", async () => {
+test("rejects an iOS package that exits during observation", iosFixture, async () => {
   const options = await fixture("ios");
   await assert.rejects(
     runMobilePackageSmoke({
@@ -226,7 +228,7 @@ test("rejects APK replacement at reinstall and hostile device paths without refl
   }
 });
 
-test("rejects a modified installed iOS app without leaking the container path", async () => {
+test("rejects a modified installed iOS app without leaking the container path", iosFixture, async () => {
   const options = await fixture("ios");
   await writeFile(path.join(path.dirname(options.packagePath), "Installed.app", "Filament"), "modified");
   await assert.rejects(
