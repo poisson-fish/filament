@@ -653,6 +653,13 @@ jobs:
           --manifest target/package-evidence/android-aarch64/manifest.json
           --checksums target/package-evidence/android-aarch64/SHA256SUMS
 
+      - name: Build Android simulator smoke package
+        working-directory: apps/filament-client-desktop
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          FILAMENT_NATIVE_API_ORIGIN: https://127.0.0.1:9
+        run: npm run android:build -- --target x86_64 --apk --debug --ci
+
       - name: Start pinned Android API 36 simulator
         shell: bash
         run: |
@@ -680,18 +687,13 @@ jobs:
           done
           WAIT_FOR_BOOT
 
-      - name: Build Android simulator smoke package
-        working-directory: apps/filament-client-desktop
-        env:
-          FILAMENT_NATIVE_API_ORIGIN: https://127.0.0.1:9
-        run: npm run android:build -- --target x86_64 --apk --debug --ci
-
       - name: Install and launch Android package offline
         shell: bash
         run: |
           shopt -s globstar nullglob
           APK_FILES=(apps/filament-client-desktop/src-tauri/gen/android/app/build/outputs/**/*debug*.apk)
           test "${#APK_FILES[@]}" -eq 1
+          unzip -Z1 "${APK_FILES[0]}" | grep -E '^lib/x86_64/[^/]+\.so$'
           npm --prefix apps/filament-client-desktop run smoke:mobile -- \
             --platform android \
             --package "$GITHUB_WORKSPACE/${APK_FILES[0]}" \

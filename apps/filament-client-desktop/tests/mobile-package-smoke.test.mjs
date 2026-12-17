@@ -59,6 +59,9 @@ function androidRunner({ crash = false, processChanges = false } = {}) {
       return { stdout: `${APK_DIGEST}  ${APK_PATH}\n` };
     }
     if (command.includes("resolve-activity")) {
+      assert.deepEqual(command, [
+        "shell", "cmd", "package", "resolve-activity", "--components", "com.filament.desktop",
+      ]);
       return { stdout: "com.filament.desktop/.MainActivity\n", stderr: "" };
     }
     if (command.includes("pidof")) {

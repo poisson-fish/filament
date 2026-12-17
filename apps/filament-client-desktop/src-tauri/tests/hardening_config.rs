@@ -697,6 +697,7 @@ fn mobile_package_offline_launch_gate_is_bounded_and_redacted() {
         r#"mkdir -p "$STAGE_ROOT/apk" "$STAGE_ROOT/bundle""#,
         r#"--package "$GITHUB_WORKSPACE/${APK_FILES[0]}""#,
         r#"--package "$GITHUB_WORKSPACE/$APP_PATH""#,
+        r"^lib/x86_64/[^/]+\.so$",
         "Start pinned Android API 36 simulator",
         "Install and launch Android package offline",
         "Install and launch iOS package offline",

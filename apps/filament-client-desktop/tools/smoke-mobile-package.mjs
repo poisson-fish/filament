@@ -189,7 +189,8 @@ async function observeAndroid({
     "cmd",
     "package",
     "resolve-activity",
-    "--brief",
+    // --brief also prints resolution metadata. Accept only the component.
+    "--components",
     APP_IDENTIFIER,
   ]);
   const component = resolved.stdout.trim();
