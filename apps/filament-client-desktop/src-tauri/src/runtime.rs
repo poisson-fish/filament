@@ -4143,31 +4143,23 @@ mod tests {
         spawn_native_sync(&backend).unwrap();
 
         let deadline = Instant::now() + Duration::from_secs(2);
-        let stored = loop {
-            if let Ok(stored) = filament_e2ee::load_stored_message_at(
-                local_store.as_ref(),
-                group_id,
-                &message_id,
-                100,
-            ) {
-                break stored;
-            }
+        // Persistence precedes the acknowledgement. Wait for the mock to
+        // apply it before checking both results, even on a busy runner.
+        while !api.message_mailboxes.lock().unwrap()[&group_id]
+            .messages
+            .is_empty()
+        {
             assert!(
                 Instant::now() < deadline,
                 "gateway wake did not drain before the polling fallback"
             );
             thread::sleep(Duration::from_millis(10));
-        };
+        }
+        let stored =
+            filament_e2ee::load_stored_message_at(local_store.as_ref(), group_id, &message_id, 100)
+                .expect("acknowledged message must already be durable");
         assert_eq!(stored.message.plaintext, b"gateway wake");
         assert_eq!(api.message_ack_attempts.load(Ordering::SeqCst), 1);
-        assert!(api
-            .message_mailboxes
-            .lock()
-            .unwrap()
-            .get(&group_id)
-            .unwrap()
-            .messages
-            .is_empty());
     }
 
     #[test]
