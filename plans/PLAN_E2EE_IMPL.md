@@ -17,6 +17,12 @@ supersedes earlier hardware and execution requirements in the dated notes.
 Keep signed distribution, peer policy review, device authorization and
 freshness separate from client testing.
 
+**Phase 6C remains open.** The [five-platform CI check](#five-platform-ci--2026-12-17)
+passed. Record user testing on the same revision and resolve the open
+dependency findings before release. Next, test signed release metadata
+and rollback rejection, then authenticate device roster changes so a
+restored backup cannot silently reauthorize a revoked device.
+
 ## Implementation Status — 2026-07-30
 
 The repository is currently implementing **Phase 6 guild encrypted channels**.
@@ -1543,7 +1549,7 @@ run provides no installed-device, attestation or downgrade evidence.
 ### Phase 6C — Installed package comparisons and device continuity
 
 The [probe matrix](PLAN_E2EE_HOSTILE_SERVER.md#6c--verify-executable-code-and-device-state)
-records what each job measures and which targets were unavailable locally.
+describes the checks for each platform and the user testing still required.
 On 2026-12-16 an Apple-silicon debug build launched from a read-only DMG.
 Its app tree matched the build before and after eight seconds with zero
 observed network sockets. The probe rejected a changed resource before
@@ -1595,6 +1601,25 @@ before and after an eight-second launch. The probe saw no network sockets
 and rejected a modified resource. Strict `codesign` rejected the unsealed
 debug build. A disposable ad hoc seal passed before modification and failed
 afterward. These observations qualify no release or platform.
+
+#### Five-platform CI · 2026-12-17
+
+[PR #4](https://github.com/poisson-fish/filament/pull/4) merged as `a9333437`
+with the same source tree as `699bd03d`. All six package jobs passed in
+[one CI run](https://github.com/poisson-fish/filament/actions/runs/50121235270).
+Both macOS architectures launched from a mounted disk image. Windows
+Server ran the installed MSI and Ubuntu ran the Debian package and AppImage.
+The iOS simulator and Android API 36 emulator passed installation, launch,
+restart and reinstall. Android CI also checked the arm64 APK and app bundle.
+
+The [security audits](https://github.com/poisson-fish/filament/actions/runs/50121235285)
+reported 41 Rust and 9 web vulnerabilities, including 2 critical web findings.
+[Dependency review](https://github.com/poisson-fish/filament/actions/runs/50121235376)
+failed and CodeFactor reported three minor issues. User testing, including
+Windows 11 and authenticated restart and logout on both mobile platforms,
+remains pending. Keep protected guilds disabled until the
+[remaining Phase 6C checks](PLAN_E2EE_HOSTILE_SERVER.md#remaining-implementation-and-qualification)
+and subsequent authorization and freshness work pass.
 
 ### Implemented Increments — Confidentiality Boundary and Atomic Bootstrap
 
