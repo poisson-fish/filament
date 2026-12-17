@@ -15,7 +15,11 @@ const platform =
       : "linux";
 
 test.afterEach(async () => {
-  await Promise.all(temporaryRoots.splice(0).map((root) => rm(root, { recursive: true })));
+  // Windows can briefly retain the image lock after taskkill returns.
+  // Retry only fixture removal. Persistent cleanup errors still fail the test.
+  await Promise.all(temporaryRoots.splice(0).map((root) =>
+    rm(root, { recursive: true, maxRetries: platform === "windows" ? 5 : 0, retryDelay: 100 }),
+  ));
 });
 
 async function fixture(script) {
